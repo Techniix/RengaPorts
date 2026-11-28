@@ -1751,3 +1751,43 @@ index 0389503..f879ef3 100644
 -- 
 2.43.0
 
+From 6f1c2a9d0b4e4c5f8a3d7e2b1c0a9f8e7d6c5b4a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 12:30:00 -0500
+Subject: [PATCH] Haiku: delete the BGLView of a destroyed GL context
+
+HAIKU_GL_DestroyContext() deleted the context's BGLView only when it had
+no window; with a window it called SDL_BWin::RemoveGLView(), which takes
+the view out of the window and, as its comment says, leaves the delete
+to HAIKU_GL_DestroyContext(). So every SDL_GL_DestroyContext() on a
+window leaked a BGLView. With mesa 22's GL Kit that went unnoticed; with
+libglvnd's (Renga's image since batch 15) every BGLView holds a
+BReference to the static BGLView::sDisplay, which is destroyed at exit
+with the leaked references and stops the program in the debugger
+("deleting referenceable object ... with reference count (20)" after 20
+contexts; Renga's sdl3_gamepad.opence_sequence and sdl2_child checks).
+---
+ src/video/haiku/SDL_bopengl.cc | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/video/haiku/SDL_bopengl.cc b/src/video/haiku/SDL_bopengl.cc
+--- a/src/video/haiku/SDL_bopengl.cc
++++ b/src/video/haiku/SDL_bopengl.cc
+@@ -155,7 +155,14 @@
+     if (!bwin) {
+         delete glView;
+     } else {
++        // RemoveGLView() only takes the view out of the window (its
++        // comment says this function deletes it): delete it here too, or
++        // every context leaks its BGLView. With libglvnd's GL Kit each
++        // BGLView holds a reference to its static display, which then
++        // dies at exit with references left (debugger call in
++        // __cxa_finalize).
+         bwin->RemoveGLView();
++        delete glView;
+     }
+     return true;
+ }
+-- 
+2.43.0
+
