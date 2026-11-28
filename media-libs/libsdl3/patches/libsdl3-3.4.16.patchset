@@ -1751,10 +1751,10 @@ index 0389503..f879ef3 100644
 -- 
 2.43.0
 
-From 6f1c2a9d0b4e4c5f8a3d7e2b1c0a9f8e7d6c5b4a Mon Sep 17 00:00:00 2001
+From 40d834f16164f828566bf277b3d93c80e45e5c4f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 28 Nov 2026 12:30:00 -0500
-Subject: [PATCH] Haiku: delete the BGLView of a destroyed GL context
+Subject: [PATCH] Renga: delete the BGLView of a destroyed GL context
 
 HAIKU_GL_DestroyContext() deleted the context's BGLView only when it had
 no window; with a window it called SDL_BWin::RemoveGLView(), which takes
@@ -1771,9 +1771,10 @@ contexts; Renga's sdl3_gamepad.opence_sequence and sdl2_child checks).
  1 file changed, 7 insertions(+)
 
 diff --git a/src/video/haiku/SDL_bopengl.cc b/src/video/haiku/SDL_bopengl.cc
+index 14a06c9..a1a5bcd 100644
 --- a/src/video/haiku/SDL_bopengl.cc
 +++ b/src/video/haiku/SDL_bopengl.cc
-@@ -155,7 +155,14 @@
+@@ -155,7 +155,14 @@ bool HAIKU_GL_DestroyContext(SDL_VideoDevice *_this, SDL_GLContext context)
      if (!bwin) {
          delete glView;
      } else {
@@ -1789,5 +1790,5 @@ diff --git a/src/video/haiku/SDL_bopengl.cc b/src/video/haiku/SDL_bopengl.cc
      return true;
  }
 -- 
-2.43.0
+2.53.0
 
