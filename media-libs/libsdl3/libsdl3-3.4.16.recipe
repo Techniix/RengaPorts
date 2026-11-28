@@ -12,7 +12,7 @@ are the Haiku back ends. Replaces HaikuPorts' libsdl3 on Renga."
 HOMEPAGE="https://www.libsdl.org/"
 COPYRIGHT="1997-2026 Sam Lantinga"
 LICENSE="Zlib"
-REVISION="105"
+REVISION="106"
 # Revisions from 100 up: Renga builds of HaikuPorts packages keep the
 # version and take a revision above any HaikuPorts revision, so pkgman
 # replaces HaikuPorts' build (README, "Replacing HaikuPorts packages").
@@ -29,6 +29,11 @@ REVISION="105"
 #   drivers (Switch Pro Controller gyro and rumble, DualSense, ...).
 # - The BJoystick back end stays but is off unless SDL_JOYSTICK_HAIKU=1, so
 #   pads are not listed twice.
+# - (Fourth Renga patch, revision 106) SDL_GL_DestroyContext() deletes the
+#   context's BGLView when it has a window, too; it leaked one per context,
+#   and with libglvnd's GL Kit (Renga's image from batch 15) the leaked
+#   views' references to its static display stopped programs in the
+#   debugger at exit (OpenCE's start-up sequence, SDL2 programs).
 # - (Third Renga patch, revision 105) Xbox and 8BitDo pads stay on evdev:
 #   SDL_JOYSTICK_HIDAPI_XBOX and SDL_JOYSTICK_HIDAPI_8BITDO default to 0
 #   (environment variables and SDL_SetHint() still win). SDL_Init(GAMEPAD)
