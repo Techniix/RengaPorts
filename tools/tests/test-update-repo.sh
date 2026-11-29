@@ -23,6 +23,8 @@ real_git="$(command -v git)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# test mode: update-repo.sh honours RENGA_MARKER_TODAY only with this
+export RENGA_UPDATE_REPO_TEST=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 # "mktemp -d" of the script and of package_repo stay under $tmp
@@ -136,6 +138,12 @@ info="$(cd "$tmp/clone" && tools/update-repo.sh --info "$fx/testport-1.0-101-x86
 if [ "$info" = "marked unmarked requires-marker " ]; then ok info-marker; else bad info-marker "--info markers: $info"; fi
 export RENGA_MARKER_TODAY=2027-01-15
 refused marker-non-recipe-strict '^REFUSED: .*opence.*does not provide renga_package' --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+# outside test mode the variable does nothing: today's real date applies
+setup
+RENGA_UPDATE_REPO_TEST=0 run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+if [ "$(date -u +%Y-%m-%d)" \< 2027-01-15 ]; then want_rc=0; else want_rc=1; fi
+if [ "$rc" = "$want_rc" ]; then ok marker-today-test-mode-only
+else bad marker-today-test-mode-only "exit $rc (want $want_rc with the real date); $(echo "$out" | tail -n 1)"; fi
 unset RENGA_MARKER_TODAY
 
 # 5. one bad package stops the whole run

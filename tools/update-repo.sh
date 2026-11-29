@@ -38,7 +38,8 @@
 #     package made outside RengaPorts (NON_RECIPE) without it only gets a
 #     warning until MARKER_STRICT_FROM, so the OpenCE import keeps working
 #     until OpenCE's packaging adds the marker; from that date on it is
-#     refused too. --force overrides none of these.
+#     refused too (RENGA_MARKER_TODAY moves "today" in test mode only).
+#     --force overrides none of these.
 #   - packages that have no recipe by design need --allow-non-recipe=<name>
 #     naming each of them, and only names in NON_RECIPE below can be named.
 #   - a "replaces: old -> new" line for every package and a "removes:" line
@@ -99,9 +100,14 @@ NON_RECIPE=(
 )
 VENDOR="Techniix"
 # From this date (UTC, YYYY-MM-DD) a NON_RECIPE package without the marker is
-# refused instead of warned about. RENGA_MARKER_TODAY overrides "today" (the
-# tests use it).
+# refused instead of warned about. Only in test mode (RENGA_UPDATE_REPO_TEST=1,
+# set by tools/tests/test-update-repo.sh) does RENGA_MARKER_TODAY override
+# "today"; a normal run always uses the real date.
 MARKER_STRICT_FROM="2027-01-15"
+today="$(date -u +%Y-%m-%d)"
+if [ "${RENGA_UPDATE_REPO_TEST:-}" = 1 ] && [ -n "${RENGA_MARKER_TODAY:-}" ]; then
+  today="$RENGA_MARKER_TODAY"
+fi
 
 top="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 push=1 force=0 init=0 mode=publish
@@ -403,7 +409,7 @@ for pkg in "$@"; do
     marked) ;;
     requires-marker) refuse "$label: requires renga_package; nothing may require the Renga package marker (it must never affect solving)." ;;
     *)
-      if non_recipe "$name" && [[ "${RENGA_MARKER_TODAY:-$(date -u +%Y-%m-%d)}" < "$MARKER_STRICT_FROM" ]]; then
+      if non_recipe "$name" && [[ "$today" < "$MARKER_STRICT_FROM" ]]; then
         warn "$label: does not provide renga_package (the Renga package marker); a package made outside RengaPorts is accepted without it until $MARKER_STRICT_FROM."
       else
         refuse "$label: does not provide renga_package, the Renga package marker (add \"renga_package = 1\" to every PROVIDES of its recipe; docs/PORTING-TO-RENGA.md)."
