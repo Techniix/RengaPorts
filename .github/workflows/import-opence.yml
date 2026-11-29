@@ -6,7 +6,12 @@
 # when the newest package is already here, and otherwise checks it against
 # SHA256SUMS and adds it with the repository's own update-repo.sh (which
 # replaces the older opence package and rebuilds the index with
-# package_repo; tools/host has a Linux build of it).
+# package_repo; tools/host has a Linux build of it). opence has no recipe
+# here, so it goes in with --allow-non-recipe (update-repo.sh accepts that
+# only for the names it lists). update-repo.sh pushes with a lease on the
+# packages commit it fetched: if a local run publishes in between, this run
+# fails instead of overwriting it, and the next daily run adds the package.
+# The concurrency group keeps two runs of this workflow apart.
 name: Import OpenCE package
 
 on:
@@ -59,4 +64,4 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          PACKAGE_REPO="$GITHUB_WORKSPACE/tools/host/package_repo" tools/update-repo.sh "${{ steps.fetch.outputs.file }}"
+          PACKAGE_REPO="$GITHUB_WORKSPACE/tools/host/package_repo" tools/update-repo.sh --allow-non-recipe "${{ steps.fetch.outputs.file }}"

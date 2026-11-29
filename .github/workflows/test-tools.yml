@@ -1,0 +1,22 @@
+# Runs the tests of the repository's tools (tools/tests) on every pull
+# request and push to main that changes them. They use only a local
+# stand-in repository and tools/host/package_repo; nothing is published.
+name: Test tools
+
+on:
+  pull_request:
+    paths: ["tools/**", ".github/workflows/**"]
+  push:
+    branches: [main]
+    paths: ["tools/**", ".github/workflows/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: update-repo.sh guards
+        run: tools/tests/test-update-repo.sh

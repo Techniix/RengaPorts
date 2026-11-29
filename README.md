@@ -31,6 +31,7 @@ in the Renga tree.
 <category>/<port>/patches/                  patches, as in HaikuPorts
 repository/x86_64/repo.info                 description of the published package repository
 tools/update-repo.sh                        adds built packages and publishes the repository
+tools/tests/                                tests of update-repo.sh (test-update-repo.sh)
 ```
 
 Recipes use the HaikuPorts recipe format and conventions
@@ -87,6 +88,28 @@ It replaces older versions of the same package, rebuilds the repository
 index with `package_repo`, and publishes the result as a single commit on
 the `packages` branch, which GitHub Pages serves. The `main` branch, with
 the recipes, keeps its normal history.
+
+It reads each package's name, version, revision and vendor from the
+package itself and refuses, before changing anything:
+
+- a vendor other than `Techniix` (a package built with HaikuPorts' settings);
+- a version-revision not newer than the published one of that name
+  (`--force` publishes it anyway, with a warning);
+- a package with no recipe on `origin/main` (`<port>-<version>.recipe`, or a
+  `PROVIDES_<sub>` in it for `<port>_<sub>`), or with a revision other than
+  that recipe's `REVISION` (`--force` overrides the revision check only);
+  merge the recipe to `main` first;
+- packages made outside this repository (the Renga system packages
+  `haiku*` and `renga_wayland`, and `opence`, imported by
+  `.github/workflows/import-opence.yml`) unless `--allow-non-recipe` is
+  given; other names stay refused even then.
+
+It stops if the `packages` branch cannot be fetched (only `--init` starts an
+empty repository, and only when there is no `packages` branch), prints
+`replaces: old -> new` and `removes:` for every change, and pushes with a
+lease on the commit it fetched, so a concurrent publish makes it fail
+instead of being overwritten. `tools/tests/test-update-repo.sh` tests these
+guards against a local stand-in repository.
 
 ## Licences
 
