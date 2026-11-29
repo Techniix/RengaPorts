@@ -6,7 +6,9 @@ HOMEPAGE="https://ffmpeg.org/"
 COPYRIGHT="2000-2003 Fabrice Bellard
 	2003-2026 the FFmpeg developers"
 LICENSE="GNU LGPL v3"
-REVISION="100"
+# Revision 101 (M-4): every package provides renga_package = 1, the
+# Renga package marker (Techniix/haiku docs/design/renga-package-boundary.md).
+REVISION="101"
 # Revisions from 100 up for Renga builds of HaikuPorts packages (README).
 # Renga build (Techniix/RengaPorts): HaikuPorts' ffmpeg6 recipe with Vulkan
 # (--enable-vulkan: the Vulkan hwaccels and filters), for Quasar's
@@ -46,6 +48,7 @@ done
 
 PROVIDES="
 	ffmpeg6$secondaryArchSuffix = $portVersionCompat
+	renga_package = 1
 	lib:libavcodec$secondaryArchSuffix = $libavcodecVersionCompat
 	lib:libavfilter$secondaryArchSuffix = $libavfilterVersionCompat
 	lib:libavformat$secondaryArchSuffix = $libavformatVersionCompat
@@ -94,6 +97,7 @@ fi
 
 PROVIDES_avdevice="
 	ffmpeg6${secondaryArchSuffix}_avdevice = $portVersionCompat
+	renga_package = 1
 	lib:libavdevice$secondaryArchSuffix = $libavdeviceVersionCompat
 	"
 REQUIRES_avdevice="
@@ -107,6 +111,7 @@ REQUIRES_avdevice="
 
 PROVIDES_tools="
 	ffmpeg6${secondaryArchSuffix}_tools = $portVersion
+	renga_package = 1
 	cmd:ffmpeg$secondaryArchSuffix = $portVersionCompat
 	cmd:ffplay$secondaryArchSuffix = $portVersionCompat
 	cmd:ffprobe$secondaryArchSuffix = $portVersionCompat
@@ -127,6 +132,7 @@ CONFLICTS_tools="
 
 PROVIDES_devel="
 	ffmpeg6${secondaryArchSuffix}_devel = $portVersionCompat
+	renga_package = 1
 	devel:libavcodec$secondaryArchSuffix = $libavcodecVersionCompat
 	devel:libavdevice$secondaryArchSuffix = $libavdeviceVersionCompat
 	devel:libavfilter$secondaryArchSuffix = $libavfilterVersionCompat

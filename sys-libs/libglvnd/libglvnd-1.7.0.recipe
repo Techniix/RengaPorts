@@ -4,7 +4,9 @@ pipeline."
 HOMEPAGE="http://gitlab.freedesktop.org/glvnd/libglvnd"
 COPYRIGHT="2013, NVIDIA CORPORATION"
 LICENSE="MIT"
-REVISION="100"
+# Revision 101 (M-4): every package provides renga_package = 1, the
+# Renga package marker (Techniix/haiku docs/design/renga-package-boundary.md).
+REVISION="101"
 # Revisions from 100 up for Renga builds of HaikuPorts packages (README).
 # Renga build (Techniix/RengaPorts) of HaikuPorts' libglvnd 1.7.0-4, above
 # its revision 4, for mesa 26.3.0 on a fresh Renga: the patchset adds
@@ -21,6 +23,7 @@ SECONDARY_ARCHITECTURES="?x86_gcc2 ?x86"
 
 PROVIDES="
 	libglvnd$secondaryArchSuffix = $portVersion
+	renga_package = 1
 	lib:libGL$secondaryArchSuffix = 1.0.0 compat >= 1
 	lib:libEGL$secondaryArchSuffix = 1.1.0 compat >= 1
 	lib:libglesv1_cm$secondaryArchSuffix
@@ -34,6 +37,7 @@ REQUIRES="
 
 PROVIDES_devel="
 	libglvnd${secondaryArchSuffix}_devel = $portVersion
+	renga_package = 1
 	devel:libGL$secondaryArchSuffix = 1.0.0 compat >= 1
 	devel:libEGL$secondaryArchSuffix = 1.1.0 compat >= 1
 	devel:libglesv1_cm$secondaryArchSuffix

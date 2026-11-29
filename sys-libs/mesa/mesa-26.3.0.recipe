@@ -6,7 +6,9 @@ providing 3D rendering to Haiku applications."
 HOMEPAGE="https://www.mesa3d.org/"
 COPYRIGHT="1999-2026 Brian Paul"
 LICENSE="MIT"
-REVISION="101"
+# Revision 102 (M-4): every package provides renga_package = 1, the
+# Renga package marker (Techniix/haiku docs/design/renga-package-boundary.md).
+REVISION="102"
 # Revisions from 100 up for Renga builds of HaikuPorts packages (README).
 # Renga build (Techniix/RengaPorts), new version line 26.3.0 revision 100;
 # it supersedes mesa 26.2.2-100 (Quasar's R-20, accepted 2026-11-20 for
@@ -48,6 +50,7 @@ llvmMajor=21
 
 PROVIDES="
 	mesa$secondaryArchSuffix = $portVersion
+	renga_package = 1
 	lib:libglapi$secondaryArchSuffix = 0.0.0
 	"
 REQUIRES="
@@ -61,6 +64,7 @@ REQUIRES="
 
 PROVIDES_devel="
 	mesa${secondaryArchSuffix}_devel = $portVersion
+	renga_package = 1
 	devel:libglapi$secondaryArchSuffix = 0.0.0
 	"
 REQUIRES_devel="
@@ -75,6 +79,7 @@ software pipe rendering (with LLVM-boosted performance) otherwise."
 
 PROVIDES_eglvnd="
 	mesa${secondaryArchSuffix}_eglvnd = $portVersion
+	renga_package = 1
 	"
 REQUIRES_eglvnd="
 	mesa$secondaryArchSuffix == $portVersion base
@@ -88,6 +93,7 @@ implementation akin to LLVMpipe for OpenGL."
 
 PROVIDES_lavapipe="
 	mesa${secondaryArchSuffix}_lavapipe = $portVersion
+	renga_package = 1
 	"
 REQUIRES_lavapipe="
 	lib:libLLVM$secondaryArchSuffix >= $llvmMajor

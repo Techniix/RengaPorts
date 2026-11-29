@@ -120,6 +120,24 @@ if [ "${info%% *}" = haiku_loader ]; then ok info-real-name; else bad info-real-
 # 4c. a package name outside [a-z0-9_.+] is refused
 refused invalid-name 'package name "test@port" is not' "$fx/badname-1.0-101-x86_64.hpkg"
 
+# 4d. the Renga package marker (M-4): a recipe package without it is refused
+#    (also with --force), and so is any package that requires it; --info
+#    shows it; a NON_RECIPE package without it is warned about until
+#    MARKER_STRICT_FROM and refused from then on
+unmarked_pkg="$tmp/unmarked/testport-1.0-101-x86_64.hpkg"
+requires_pkg="$tmp/requires/testport-1.0-101-x86_64.hpkg"
+mkdir -p "$tmp/unmarked" "$tmp/requires"
+cp "$fx/unmarked-testport-1.0-101-x86_64.hpkg" "$unmarked_pkg"
+cp "$fx/requires-marker-testport-1.0-101-x86_64.hpkg" "$requires_pkg"
+refused marker-missing '^REFUSED: .*does not provide renga_package' "$unmarked_pkg"
+refused marker-missing-force '^REFUSED: .*does not provide renga_package' --force "$unmarked_pkg"
+refused marker-required '^REFUSED: .*requires renga_package' "$requires_pkg"
+info="$(cd "$tmp/clone" && tools/update-repo.sh --info "$fx/testport-1.0-101-x86_64.hpkg" "$unmarked_pkg" "$requires_pkg" 2>&1 | awk '{ print $5 }' | tr '\n' ' ')"
+if [ "$info" = "marked unmarked requires-marker " ]; then ok info-marker; else bad info-marker "--info markers: $info"; fi
+export RENGA_MARKER_TODAY=2027-01-15
+refused marker-non-recipe-strict '^REFUSED: .*opence.*does not provide renga_package' --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+unset RENGA_MARKER_TODAY
+
 # 5. one bad package stops the whole run
 refused all-or-nothing '^REFUSED: .*orphan' "$fx/testport-1.0-101-x86_64.hpkg" "$fx/orphan-1.0-1-x86_64.hpkg"
 
@@ -206,9 +224,13 @@ else bad force-warns "exit $rc; $(echo "$out" | tr '\n' '|')"; fi
 
 # 11. non-recipe package with --allow-non-recipe: published
 setup
-run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+RENGA_MARKER_TODAY=2026-11-29 run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
 if [ "$rc" = 0 ] && grep -qxF "replaces: opence-13-1-x86_64.hpkg -> opence-14-1-x86_64.hpkg" <<< "$out"; then ok non-recipe-allowed
 else bad non-recipe-allowed "exit $rc; $(echo "$out" | tail -n 1)"; fi
+# (OpenCE's asset has no marker yet: published, with a warning, until
+# MARKER_STRICT_FROM; the case above runs with a date before it)
+if [ "$rc" = 0 ] && grep -q "^WARNING: .*opence.*does not provide renga_package.*accepted without it until" <<< "$out"; then ok marker-non-recipe-warns
+else bad marker-non-recipe-warns "exit $rc; $(echo "$out" | tr '\n' '|')"; fi
 
 # 13. --remove
 # add_published <fixture...>: put more packages on origin's packages branch

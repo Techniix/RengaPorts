@@ -53,6 +53,27 @@ REQUIRES="
 Renga's system package provides `renga`, so `pkgman` and HaikuDepot refuse
 to install these packages on stock Haiku instead of failing at run time.
 
+### The Renga package marker
+
+Every package and sub-package built here also provides the Renga package
+marker, in each `PROVIDES` block (`PROVIDES`, `PROVIDES_devel`, ...):
+
+```
+PROVIDES="
+	program = $portVersion
+	renga_package = 1
+	...
+	"
+```
+
+The marker is what makes a package a Renga package for Renga's package tools
+(Techniix/haiku `docs/design/renga-package-boundary.md`, M-4): a package from
+another source (HaikuPorts, Haiku, a local file) never replaces or shadows a
+package that carries it without the user's confirmation. `REQUIRES renga`
+means "needs Renga to run"; `renga_package` means "is Renga's". Nothing may
+require `renga_package`. Adding the marker to an existing recipe needs a
+revision bump.
+
 ### Replacing HaikuPorts packages
 
 A Renga build of a package HaikuPorts also has (same name, for example
@@ -103,7 +124,11 @@ package itself and refuses, before changing anything:
   `haiku*` and `renga_wayland`, and `opence`, imported by
   `.github/workflows/import-opence.yml`) unless named with
   `--allow-non-recipe=<name>[,<name>]`; other names cannot be named;
-- a package name outside `[a-z0-9_.+]`.
+- a package name outside `[a-z0-9_.+]`;
+- a package without the marker (`renga_package` in its provides), and any
+  package that requires it. Packages made outside this repository (`opence`)
+  only get a warning until `MARKER_STRICT_FROM` in the script (2027-01-15),
+  so the OpenCE import keeps working until OpenCE's packages carry it.
 
 Versions compare as Haiku's `BPackageVersion::Compare` does
 (`tools/update-repo.sh --vercmp <a> <b>` shows the order).
