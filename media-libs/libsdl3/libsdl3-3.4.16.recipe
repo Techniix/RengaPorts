@@ -12,7 +12,9 @@ are the Haiku back ends. Replaces HaikuPorts' libsdl3 on Renga."
 HOMEPAGE="https://www.libsdl.org/"
 COPYRIGHT="1997-2026 Sam Lantinga"
 LICENSE="Zlib"
-REVISION="106"
+# Revision 107 (M-4): every package provides renga_package = 1, the
+# Renga package marker (Techniix/haiku docs/design/renga-package-boundary.md).
+REVISION="107"
 # Revisions from 100 up: Renga builds of HaikuPorts packages keep the
 # version and take a revision above any HaikuPorts revision, so pkgman
 # replaces HaikuPorts' build (README, "Replacing HaikuPorts packages").
@@ -67,6 +69,7 @@ libVersionCompat="$libVersion compat >= ${libVersion%%.*}"
 
 PROVIDES="
 	libsdl3$secondaryArchSuffix = $portVersion compat >= 3.0
+	renga_package = 1
 	lib:libSDL3$secondaryArchSuffix = $libVersionCompat
 	"
 REQUIRES="
@@ -77,6 +80,7 @@ REQUIRES="
 
 PROVIDES_devel="
 	libsdl3${secondaryArchSuffix}_devel = $portVersion compat >= 3.0
+	renga_package = 1
 	devel:libSDL3$secondaryArchSuffix = $libVersionCompat
 	devel:libSDL3_test$secondaryArchSuffix = $portVersion
 	"

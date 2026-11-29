@@ -6,7 +6,7 @@
 #                        [--init] <package.hpkg>...
 #   tools/update-repo.sh --remove [--no-push] [--force] [--backup-dir=<dir>]
 #                        <file-or-name-version>...
-#   tools/update-repo.sh --info <package.hpkg>...   name version arch vendor
+#   tools/update-repo.sh --info <package.hpkg>...   name version arch vendor marker
 #   tools/update-repo.sh --vercmp <a> <b>           <, = or > (Haiku order)
 #
 # The repository lives on the "packages" branch (served by GitHub Pages at
@@ -29,6 +29,17 @@
 #     that is the package or declares it as PROVIDES_<sub>), or whose
 #     revision is not that recipe's REVISION. --force overrides only the
 #     version and revision checks, with a warning.
+#   - the Renga package marker (Techniix/haiku docs/design/
+#     renga-package-boundary.md, M-4): a package must provide
+#     "renga_package" (marker "marked" in --info), which is what makes it a
+#     Renga package for Renga's package tools. Refused: a package from a
+#     recipe without it, and any package that requires it ("requires-marker":
+#     nothing may require the marker, it must never affect solving). A
+#     package made outside RengaPorts (NON_RECIPE) without it only gets a
+#     warning until MARKER_STRICT_FROM, so the OpenCE import keeps working
+#     until OpenCE's packaging adds the marker; from that date on it is
+#     refused too (RENGA_MARKER_TODAY moves "today" in test mode only).
+#     --force overrides none of these.
 #   - packages that have no recipe by design need --allow-non-recipe=<name>
 #     naming each of them, and only names in NON_RECIPE below can be named.
 #   - a "replaces: old -> new" line for every package and a "removes:" line
@@ -88,6 +99,15 @@ NON_RECIPE=(
   "opence"
 )
 VENDOR="Techniix"
+# From this date (UTC, YYYY-MM-DD) a NON_RECIPE package without the marker is
+# refused instead of warned about. Only in test mode (RENGA_UPDATE_REPO_TEST=1,
+# set by tools/tests/test-update-repo.sh) does RENGA_MARKER_TODAY override
+# "today"; a normal run always uses the real date.
+MARKER_STRICT_FROM="2027-01-15"
+today="$(date -u +%Y-%m-%d)"
+if [ "${RENGA_UPDATE_REPO_TEST:-}" = 1 ] && [ -n "${RENGA_MARKER_TODAY:-}" ]; then
+  today="$RENGA_MARKER_TODAY"
+fi
 
 top="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 push=1 force=0 init=0 mode=publish
@@ -190,7 +210,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# meta <file>: "name version architecture vendor" from the package itself
+# meta <file>: "name version architecture vendor marker" from the package
+# itself (marker: marked, unmarked or requires-marker)
 # (a one-package repository made with package_repo, then listed). The
 # repository is written next to its repo.info, hence the copy.
 # (Called in $(...): each call gets its own directory and removes it.)
@@ -212,7 +233,10 @@ meta() {
     p && /^\tversion: / && v == "" { v = $2 }
     p && /^\tarchitecture: / && a == "" { a = $2 }
     p && /^\tvendor: / && ven == "" { sub(/^\tvendor: /, ""); ven = $0 }
-    END { if (n == "" || v == "" || a == "") exit 1; gsub(/ /, "_", ven); print n, v, a, ven }' ||
+    p && /^\tprovides: renga_package( |$)/ { mk = 1 }
+    p && /^\trequires: renga_package([ <>=!]|$)/ { rq = 1 }
+    END { if (n == "" || v == "" || a == "") exit 1; gsub(/ /, "_", ven)
+      print n, v, a, ven, (rq ? "requires-marker" : (mk ? "marked" : "unmarked")) }' ||
     die "$1: no name, version or architecture in it"
   rm -rf "$d"
 }
@@ -370,7 +394,7 @@ names=() files=() targets=() ports=()
 for pkg in "$@"; do
   [ -f "$pkg" ] || die "no such file: $pkg"
   m="$(meta "$pkg")" || exit 1
-  read -r name version arch vendor <<< "$m"
+  read -r name version arch vendor marker <<< "$m"
   label="$(basename "$pkg") ($name $version $arch)"
   if ! valid_name "$name"; then
     refuse "$(basename "$pkg"): package name \"$name\" is not [a-z0-9_.+] only."
@@ -381,6 +405,16 @@ for pkg in "$@"; do
     *) refuse "$label: architecture $arch; only x86_64 or any packages belong in this repository." ;;
   esac
   [ "$vendor" = "$VENDOR" ] || refuse "$label: vendor \"${vendor//_/ }\", not \"$VENDOR\" (built with HaikuPorts' settings, or not built by Renga)."
+  case "$marker" in
+    marked) ;;
+    requires-marker) refuse "$label: requires renga_package; nothing may require the Renga package marker (it must never affect solving)." ;;
+    *)
+      if non_recipe "$name" && [[ "$today" < "$MARKER_STRICT_FROM" ]]; then
+        warn "$label: does not provide renga_package (the Renga package marker); a package made outside RengaPorts is accepted without it until $MARKER_STRICT_FROM."
+      else
+        refuse "$label: does not provide renga_package, the Renga package marker (add \"renga_package = 1\" to every PROVIDES of its recipe; docs/PORTING-TO-RENGA.md)."
+      fi ;;
+  esac
   [ -z "${seen[$name]:-}" ] || refuse "$label: $name is given twice."
   seen[$name]=1
   old="${pub_version[$name]:-}"

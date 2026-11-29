@@ -161,6 +161,7 @@ ARCHITECTURES="x86_64"
 
 PROVIDES="
 	program = $portVersion
+	renga_package = 1
 	app:Program = $portVersion
 	"
 REQUIRES="
@@ -191,12 +192,18 @@ INSTALL()
 
 Renga specifics:
 
-- **Marking Renga-only packages.** Every package that needs Renga will
+- **Packages that need Renga.** A package that uses Renga-only APIs can
   declare `renga >= 1` in `REQUIRES`, so stock Haiku refuses it instead of
-  failing at run time. Renga's system package does not provide `renga`
-  yet (roadmap F-45). Until it does, leave that line out, or the package
-  cannot be installed anywhere; PORTING.md and this file will say when to
-  add it.
+  failing at run time (Renga's `haiku` package provides `renga`). This is
+  not what makes a package Renga's; the marker below is.
+- **The Renga package marker.** Every `PROVIDES` block (also
+  `PROVIDES_devel` and the other sub-packages) lists `renga_package = 1`.
+  It is the package's identity as a Renga package. With the boundary's later
+  Techniix/haiku pull requests (solver check, package_daemon backstop),
+  Renga's package tools keep a HaikuPorts or Haiku package from replacing
+  or shadowing it by accident; until then it only identifies the package.
+  `tools/update-repo.sh` refuses a package without it. Never put it in
+  `REQUIRES`.
 - **Patches** go into the patchset, made with HaikuPorter's patch
   workflow. Keep them small and explained in their commit messages.
 - **Same name as a HaikuPorts package.** On Renga the Renga repository is

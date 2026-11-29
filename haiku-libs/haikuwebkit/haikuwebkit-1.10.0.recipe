@@ -100,7 +100,9 @@ COPYRIGHT="1998-2026 Apple Inc., Google Inc., Sony, Samsung, Igalia, et al"
 LICENSE="GNU LGPL v2
 	GNU LGPL v2.1
 	MIT"
-REVISION="102"
+# Revision 103 (M-4): every package provides renga_package = 1, the
+# Renga package marker (Techniix/haiku docs/design/renga-package-boundary.md).
+REVISION="103"
 # Revisions from 100 up for Renga builds of HaikuPorts packages (README).
 
 SOURCE_URI="https://codeberg.org/haiku/haikuwebkit/releases/download/HaikuWebKit-$portVersion/haikuwebkit-$portVersion.tar.gz"
@@ -117,6 +119,7 @@ SECONDARY_ARCHITECTURES="?x86"
 
 PROVIDES="
 	haikuwebkit$secondaryArchSuffix = $portVersion
+	renga_package = 1
 	cmd:jsc
 	lib:libJavaScriptCore$secondaryArchSuffix = $portVersion compat >= 1
 	lib:libWebKitLegacy$secondaryArchSuffix = $portVersion
@@ -145,6 +148,7 @@ REQUIRES="
 
 PROVIDES_devel="
 	haikuwebkit${secondaryArchSuffix}_devel = $portVersion
+	renga_package = 1
 	devel:libJavaScriptCore$secondaryArchSuffix = $portVersion
 	devel:libWebKitLegacy$secondaryArchSuffix = $portVersion
 	"
