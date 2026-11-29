@@ -46,4 +46,8 @@ mkpkg vendor-testport-1.0-101-x86_64.hpkg testport 1.0-101 "Haiku Project"
 mkpkg orphan-1.0-1-x86_64.hpkg orphan 1.0-1 Techniix
 mkpkg opence-13-1-x86_64.hpkg opence 13-1 Techniix
 mkpkg opence-14-1-x86_64.hpkg opence 14-1 Techniix
+# an "opence" release asset that is really a system package
+mkpkg fake-opence-haiku_loader.hpkg haiku_loader r1~beta6_hrev60381_999-1 Techniix
+# a name outside [a-z0-9_.+] that Haiku accepts (it lowercases names)
+mkpkg badname-1.0-101-x86_64.hpkg "test@port" 1.0-101 Techniix
 ls -l "$here/fixtures"

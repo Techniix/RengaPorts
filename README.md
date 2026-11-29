@@ -101,8 +101,12 @@ package itself and refuses, before changing anything:
   merge the recipe to `main` first;
 - packages made outside this repository (the Renga system packages
   `haiku*` and `renga_wayland`, and `opence`, imported by
-  `.github/workflows/import-opence.yml`) unless `--allow-non-recipe` is
-  given; other names stay refused even then.
+  `.github/workflows/import-opence.yml`) unless named with
+  `--allow-non-recipe=<name>[,<name>]`; other names cannot be named;
+- a package name outside `[a-z0-9_.+]`.
+
+Versions compare as Haiku's `BPackageVersion::Compare` does
+(`tools/update-repo.sh --vercmp <a> <b>` shows the order).
 
 It stops if the `packages` branch cannot be fetched (only `--init` starts an
 empty repository, and only when there is no `packages` branch), prints

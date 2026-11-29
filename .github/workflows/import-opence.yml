@@ -7,8 +7,9 @@
 # SHA256SUMS and adds it with the repository's own update-repo.sh (which
 # replaces the older opence package and rebuilds the index with
 # package_repo; tools/host has a Linux build of it). opence has no recipe
-# here, so it goes in with --allow-non-recipe (update-repo.sh accepts that
-# only for the names it lists). update-repo.sh pushes with a lease on the
+# here, so it goes in with --allow-non-recipe=opence (update-repo.sh accepts
+# that only for opence then), after a check that the package's own name is
+# opence (update-repo.sh --info). update-repo.sh pushes with a lease on the
 # packages commit it fetched: if a local run publishes in between, this run
 # fails instead of overwriting it, and the next daily run adds the package.
 # The concurrency group keeps two runs of this workflow apart.
@@ -64,4 +65,13 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          PACKAGE_REPO="$GITHUB_WORKSPACE/tools/host/package_repo" tools/update-repo.sh --allow-non-recipe "${{ steps.fetch.outputs.file }}"
+          export PACKAGE_REPO="$GITHUB_WORKSPACE/tools/host/package_repo"
+          file="${{ steps.fetch.outputs.file }}"
+          # the asset's name says nothing: only a package whose own name is
+          # "opence" may go in through this workflow
+          read -r name version _ < <(tools/update-repo.sh --info "$file")
+          if [ "$name" != opence ]; then
+            echo "Refused: $(basename "$file") is the package \"$name\" $version, not opence."
+            exit 1
+          fi
+          tools/update-repo.sh --allow-non-recipe=opence "$file"

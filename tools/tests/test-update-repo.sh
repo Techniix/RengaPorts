@@ -94,15 +94,29 @@ refused vendor-force "^REFUSED: .*vendor 'Haiku Project'" --force "$vendor_pkg"
 # 2. version: lower and equal revisions are refused
 refused lower-revision '^REFUSED: .*not newer than the published testport 1.0-100' "$fx/testport-1.0-99-x86_64.hpkg"
 refused same-revision '^REFUSED: .*not newer than the published testport 1.0-100' "$fx/testport-1.0-100-x86_64.hpkg"
-refused same-opence '^REFUSED: .*not newer than the published opence 13-1' --allow-non-recipe "$fx/opence-13-1-x86_64.hpkg"
+refused same-opence '^REFUSED: .*not newer than the published opence 13-1' --allow-non-recipe=opence "$fx/opence-13-1-x86_64.hpkg"
 # 3. recipe: no recipe on main, a subpackage the recipe does not declare,
 #    a revision other than the recipe's
 refused no-recipe '^REFUSED: .*no recipe for orphan 1.0' "$fx/orphan-1.0-1-x86_64.hpkg"
-refused no-recipe-even-allowed '^REFUSED: .*no recipe for orphan 1.0' --allow-non-recipe "$fx/orphan-1.0-1-x86_64.hpkg"
+refused no-recipe-even-allowed 'orphan is not a package made outside RengaPorts' --allow-non-recipe=orphan "$fx/orphan-1.0-1-x86_64.hpkg"
 refused undeclared-subpackage '^REFUSED: .*no recipe for testport_extra 1.0' "$fx/testport_extra-1.0-101-x86_64.hpkg"
 refused recipe-revision '^REFUSED: .*revision 102, but main.s .*testport-1.0.recipe has REVISION "101"' "$fx/testport-1.0-102-x86_64.hpkg"
 # 4. non-recipe packages need --allow-non-recipe
 refused non-recipe-without-flag '^REFUSED: .*--allow-non-recipe' "$fx/opence-14-1-x86_64.hpkg"
+# 4b. the permission is per name: an "opence" asset that is really
+#    haiku_loader is refused with --allow-non-recipe=opence; the bare flag
+#    and names outside NON_RECIPE are refused; --info shows the real name
+#    (the import workflow checks it before calling the script)
+fake_opence="$tmp/vendor/opence-14-1-x86_64.hpkg"
+cp "$fx/fake-opence-haiku_loader.hpkg" "$fake_opence"
+refused non-recipe-name-scoped '^REFUSED: .*haiku_loader.*--allow-non-recipe=haiku_loader' --allow-non-recipe=opence "$fake_opence"
+refused non-recipe-bare-flag 'needs the names' --allow-non-recipe "$fx/opence-14-1-x86_64.hpkg"
+refused non-recipe-unlisted 'webpositive is not a package made outside RengaPorts' --allow-non-recipe=webpositive "$fx/opence-14-1-x86_64.hpkg"
+info="$(cd "$tmp/clone" && tools/update-repo.sh --info "$fake_opence" 2>&1)"
+if [ "${info%% *}" = haiku_loader ]; then ok info-real-name; else bad info-real-name "--info gave: $info"; fi
+# 4c. a package name outside [a-z0-9_.+] is refused
+refused invalid-name 'package name "test@port" is not' "$fx/badname-1.0-101-x86_64.hpkg"
+
 # 5. one bad package stops the whole run
 refused all-or-nothing '^REFUSED: .*orphan' "$fx/testport-1.0-101-x86_64.hpkg" "$fx/orphan-1.0-1-x86_64.hpkg"
 
@@ -135,7 +149,7 @@ rm -rf "${tmp:?}/bin"
 
 # 7. --init: refused while origin has a packages branch; on an origin
 #    without one it makes the first repository
-refused init-existing 'already has a packages branch' --init --allow-non-recipe "$fx/opence-14-1-x86_64.hpkg"
+refused init-existing 'already has a packages branch' --init --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
 setup
 git -C "$tmp/origin.git" update-ref -d refs/heads/packages
 run --init "$fx/testport-1.0-101-x86_64.hpkg"
@@ -189,9 +203,25 @@ else bad force-warns "exit $rc; $(echo "$out" | tr '\n' '|')"; fi
 
 # 11. non-recipe package with --allow-non-recipe: published
 setup
-run --allow-non-recipe "$fx/opence-14-1-x86_64.hpkg"
+run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
 if [ "$rc" = 0 ] && grep -qxF "replaces: opence-13-1-x86_64.hpkg -> opence-14-1-x86_64.hpkg" <<< "$out"; then ok non-recipe-allowed
 else bad non-recipe-allowed "exit $rc; $(echo "$out" | tail -n 1)"; fi
+
+# 12. version order as BPackageVersion::Compare
+setup
+while read -r a want b; do
+  got="$(cd "$tmp/clone" && tools/update-repo.sh --vercmp "$a" "$b" 2>&1)"
+  if [ "$got" = "$want" ]; then ok "vercmp $a $want $b"; else bad "vercmp $a $want $b" "got $got"; fi
+done <<'EOF'
+1.0~RC1 > 1.0~beta1
+1.2a > 1.2.1
+1.01 = 1.1
+3.4.16-106 > 3.4.16-99
+1.10.0 > 1.9.19
+0.2~git20261022 < 0.2
+1.0 = 1.0-0
+r1~beta6_hrev60381_305-1 > r1~beta6_hrev60381_273-1
+EOF
 
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

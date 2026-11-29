@@ -1,8 +1,10 @@
 #!/bin/bash
 # Adds packages to the RengaPorts package repository and publishes it.
 #
-#   tools/update-repo.sh [--no-push] [--force] [--allow-non-recipe] [--init]
-#                        <package.hpkg>...
+#   tools/update-repo.sh [--no-push] [--force] [--allow-non-recipe=<name>[,<name>...]]
+#                        [--init] <package.hpkg>...
+#   tools/update-repo.sh --info <package.hpkg>...   name version arch vendor
+#   tools/update-repo.sh --vercmp <a> <b>           <, = or > (Haiku order)
 #
 # The repository lives on the "packages" branch (served by GitHub Pages at
 # https://techniix.github.io/RengaPorts/x86_64/current). Each package
@@ -17,14 +19,15 @@
 #     origin has no packages branch at all.
 #   - each package's name, version, revision, architecture and vendor are
 #     read from the .hpkg itself (package_repo), not from its file name.
-#     Refused: a vendor other than "Techniix" (always); a version-revision
+#     Refused: a name outside [a-z0-9_.+] (Haiku allows more, but the name
+#     goes into file names here); a vendor other than "Techniix" (always); a version-revision
 #     lower than or equal to the published one of that name; a package with
 #     no recipe on origin/main (<category>/<port>/<port>-<version>.recipe
 #     that is the package or declares it as PROVIDES_<sub>), or whose
 #     revision is not that recipe's REVISION. --force overrides only the
 #     version and revision checks, with a warning.
-#   - packages that have no recipe by design need --allow-non-recipe, and
-#     even then only the names in NON_RECIPE below are accepted.
+#   - packages that have no recipe by design need --allow-non-recipe=<name>
+#     naming each of them, and only names in NON_RECIPE below can be named.
 #   - a "replaces: old -> new" line for every package and a "removes:" line
 #     for every file taken out of the repository.
 #   - the push is --force-with-lease against the packages commit fetched at
@@ -40,14 +43,26 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 warn() { echo "WARNING: $*" >&2; }
 
 # Packages that are not built from a RengaPorts recipe, with where they come
-# from. Accepted only with --allow-non-recipe (and still checked for vendor
-# and version), so that publishing them is always a deliberate step.
+# from. Accepted only when named in --allow-non-recipe=<name>,... (and still
+# checked for vendor and version), so that publishing them is always a
+# deliberate step for exactly those names.
 NON_RECIPE=(
-  # The Renga system packages, made by the Renga build (jam, build/jam in
-  # Techniix/haiku) for the system update path.
+  # The Renga system packages, made by the Renga build (build/jam/packages/
+  # in Techniix/haiku: Haiku, HaikuDevel, HaikuLoader, HaikuDataTranslators,
+  # HaikuExtras, HaikuSource) for the system update path. The bootstrap
+  # build's package is also named "haiku" and must never be published; it is
+  # told apart by its version, not its name. Not listed on purpose, so they
+  # stay refused: haiku_unittests, haiku_cross_devel*, the secondary-
+  # architecture packages (haiku_<arch>, haiku_<arch>_devel; x86_64 Renga
+  # builds none), and webpositive, netfs, userland_fs and makefile_engine
+  # (they ship inside the image, not through this repository).
   "haiku"
-  "haiku_*"
-  # Renga's Wayland compatibility package, made by the same build.
+  "haiku_devel"
+  "haiku_loader"
+  "haiku_datatranslators"
+  "haiku_extras"
+  "haiku_source"
+  # Renga's Wayland compatibility package (build/jam/packages/RengaWayland).
   "renga_wayland"
   # OpenCE, imported from the releases of Techniix/OpenCE_HaikuOS by
   # .github/workflows/import-opence.yml (checked against SHA256SUMS there).
@@ -56,20 +71,88 @@ NON_RECIPE=(
 VENDOR="Techniix"
 
 top="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-push=1 force=0 allow_non_recipe=0 init=0
+push=1 force=0 init=0 mode=publish
+declare -A allowed=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-push) push=0 ;;
     --force) force=1 ;;
-    --allow-non-recipe) allow_non_recipe=1 ;;
+    --allow-non-recipe=*)
+      IFS=, read -r -a list <<< "${1#*=}"
+      for a in "${list[@]}"; do
+        [ -n "$a" ] || continue
+        known=0
+        for p in "${NON_RECIPE[@]}"; do [ "$a" = "$p" ] && known=1; done
+        [ "$known" = 1 ] || die "--allow-non-recipe: $a is not a package made outside RengaPorts (NON_RECIPE: ${NON_RECIPE[*]})."
+        allowed[$a]=1
+      done ;;
+    --allow-non-recipe) die "--allow-non-recipe needs the names: --allow-non-recipe=<name>[,<name>...]" ;;
     --init) init=1 ;;
+    --info) mode=info ;;
+    --vercmp) mode=vercmp ;;
     --) shift; break ;;
     -*) die "unknown option $1" ;;
     *) break ;;
   esac
   shift
 done
-[ $# -gt 0 ] || die "usage: $0 [--no-push] [--force] [--allow-non-recipe] [--init] <package.hpkg>..."
+[ $# -gt 0 ] || die "usage: $0 [--no-push] [--force] [--allow-non-recipe=<name>,...] [--init] <package.hpkg>..."
+
+# natural <a> <b>: -1, 0 or 1, numeric-aware (runs of digits by value, so
+# "01" equals "1"), as Haiku's NaturalCompare (a numeric-sorting collator).
+# vercmp <a> <b>: <, = or > for Haiku versions, as BPackageVersion::Compare:
+# [<major>[.<minor>[.<micro>]]][~<pre-release>][-<revision>], lowercased;
+# major, minor, micro, then pre-release (none is greater than any), then the
+# revision (0 when there is no "-").
+vercmp() {
+  awk -v a="$1" -v b="$2" '
+    function natural(x, y,   cx, cy, nx, ny) {
+      while (x != "" || y != "") {
+        if (x == "") return -1
+        if (y == "") return 1
+        if (match(x, /^[0-9]+/)) { cx = substr(x, 1, RLENGTH); x = substr(x, RLENGTH + 1); nx = 1 }
+        else { match(x, /^[^0-9]+/); cx = substr(x, 1, RLENGTH); x = substr(x, RLENGTH + 1); nx = 0 }
+        if (match(y, /^[0-9]+/)) { cy = substr(y, 1, RLENGTH); y = substr(y, RLENGTH + 1); ny = 1 }
+        else { match(y, /^[^0-9]+/); cy = substr(y, 1, RLENGTH); y = substr(y, RLENGTH + 1); ny = 0 }
+        if (nx && ny) {
+          sub(/^0+/, "", cx); sub(/^0+/, "", cy)
+          if (length(cx) != length(cy)) return length(cx) < length(cy) ? -1 : 1
+          if (cx != cy) return cx < cy ? -1 : 1
+        } else if (nx != ny) return nx ? -1 : 1
+        else if (cx != cy) return cx < cy ? -1 : 1
+      }
+      return 0
+    }
+    function parse(v, r,   i) {
+      v = tolower(v)
+      r["rev"] = 0
+      if ((i = match(v, /-[^-]*$/))) { r["rev"] = substr(v, i + 1) + 0; v = substr(v, 1, i - 1) }
+      r["pre"] = ""
+      if ((i = match(v, /~[^~]*$/))) { r["pre"] = substr(v, i + 1); v = substr(v, 1, i - 1) }
+      r["major"] = v; r["minor"] = ""; r["micro"] = ""
+      if ((i = index(v, "."))) {
+        r["major"] = substr(v, 1, i - 1); v = substr(v, i + 1)
+        if ((i = index(v, "."))) { r["minor"] = substr(v, 1, i - 1); r["micro"] = substr(v, i + 1) }
+        else r["minor"] = v
+      }
+    }
+    function cmp(   d) {
+      if ((d = natural(A["major"], B["major"]))) return d
+      if ((d = natural(A["minor"], B["minor"]))) return d
+      if ((d = natural(A["micro"], B["micro"]))) return d
+      if (A["pre"] == "" && B["pre"] != "") return 1
+      if (A["pre"] != "" && B["pre"] == "") return -1
+      if ((d = natural(A["pre"], B["pre"]))) return d
+      return A["rev"] < B["rev"] ? -1 : A["rev"] > B["rev"] ? 1 : 0
+    }
+    BEGIN { parse(a, A); parse(b, B); d = cmp(); print (d < 0 ? "<" : (d > 0 ? ">" : "=")) }'
+}
+if [ "$mode" = vercmp ]; then
+  [ $# -eq 2 ] || die "usage: $0 --vercmp <a> <b>"
+  vercmp "$1" "$2"
+  exit 0
+fi
+
 package_repo="${PACKAGE_REPO:-package_repo}"
 command -v "$package_repo" >/dev/null || die "package_repo not found (set PACKAGE_REPO)."
 
@@ -80,6 +163,42 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
+
+# meta <file>: "name version architecture vendor" from the package itself
+# (a one-package repository made with package_repo, then listed). The
+# repository is written next to its repo.info, hence the copy.
+# (Called in $(...): each call gets its own directory and removes it.)
+meta() {
+  local d
+  d="$(mktemp -d "$tmp/meta.XXXXXX")" || die "mktemp failed"
+  cp "$tmp/repo.info" "$d/repo.info" || die "cannot copy repo.info"
+  if ! "$package_repo" create -q "$d/repo.info" "$1" >/dev/null 2>"$d/err"; then
+    # package_repo itself takes only packages of the repository's vendor
+    if grep -q "unexpected vendor" "$d/err"; then
+      echo "REFUSED: $1: $(grep -m 1 "unexpected vendor" "$d/err") (built with HaikuPorts' settings, or not built by Renga)." >&2
+      die "nothing published (see REFUSED above)."
+    fi
+    die "$1: package_repo cannot read it: $(tail -n 1 "$d/err")"
+  fi
+  "$package_repo" list -v "$d/repo" | awk '
+    /^packages:/ { p = 1 }
+    p && /^\tname: / { n = $2 }
+    p && /^\tversion: / && v == "" { v = $2 }
+    p && /^\tarchitecture: / && a == "" { a = $2 }
+    p && /^\tvendor: / && ven == "" { sub(/^\tvendor: /, ""); ven = $0 }
+    END { if (n == "" || v == "" || a == "") exit 1; gsub(/ /, "_", ven); print n, v, a, ven }' ||
+    die "$1: no name, version or architecture in it"
+  rm -rf "$d"
+}
+
+# valid_name <name>: package names go into file and path names here
+valid_name() { [[ "$1" =~ ^[a-z0-9_][a-z0-9_.+]*$ ]]; }
+
+if [ "$mode" = info ]; then
+  cp "$top/repository/x86_64/repo.info" "$tmp/repo.info"
+  for f; do meta "$f" || exit 1; done
+  exit 0
+fi
 
 # The recipes: origin/main as it is now, not the local checkout.
 git -C "$top" fetch -q origin main || die "fetching origin main failed; not publishing."
@@ -113,45 +232,6 @@ repo_dir="$work/x86_64/current"
 mkdir -p "$repo_dir/packages"
 cp "$tmp/repo.info" "$repo_dir/repo.info"
 
-# meta <file>: "name version architecture vendor" from the package itself
-# (a one-package repository made with package_repo, then listed). The
-# repository is written next to its repo.info, hence the copy.
-# (Called in $(...): each call gets its own directory and removes it.)
-meta() {
-  local d
-  d="$(mktemp -d "$tmp/meta.XXXXXX")" || die "mktemp failed"
-  cp "$tmp/repo.info" "$d/repo.info" || die "cannot copy repo.info"
-  if ! "$package_repo" create -q "$d/repo.info" "$1" >/dev/null 2>"$d/err"; then
-    # package_repo itself takes only packages of the repository's vendor
-    if grep -q "unexpected vendor" "$d/err"; then
-      echo "REFUSED: $1: $(grep -m 1 "unexpected vendor" "$d/err") (built with HaikuPorts' settings, or not built by Renga)." >&2
-      die "nothing published (see REFUSED above)."
-    fi
-    die "$1: package_repo cannot read it: $(tail -n 1 "$d/err")"
-  fi
-  "$package_repo" list -v "$d/repo" | awk '
-    /^packages:/ { p = 1 }
-    p && /^\tname: / { n = $2 }
-    p && /^\tversion: / && v == "" { v = $2 }
-    p && /^\tarchitecture: / && a == "" { a = $2 }
-    p && /^\tvendor: / && ven == "" { sub(/^\tvendor: /, ""); ven = $0 }
-    END { if (n == "" || v == "" || a == "") exit 1; gsub(/ /, "_", ven); print n, v, a, ven }' ||
-    die "$1: no name, version or architecture in it"
-  rm -rf "$d"
-}
-
-# vercmp <a> <b>: prints <, = or > for Haiku version-revision strings
-# (<version>-<revision>). Versions compare as GNU sort -V does (numbers by
-# value, "~" before anything, as Haiku's pre-release); equal versions by
-# revision as a number.
-vercmp() {
-  local av="${1%-*}" ar="${1##*-}" bv="${2%-*}" br="${2##*-}"
-  if [ "$av" = "$bv" ]; then
-    if [ "$ar" -lt "$br" ]; then echo "<"; elif [ "$ar" -gt "$br" ]; then echo ">"; else echo "="; fi
-  elif [ "$(printf '%s\n%s\n' "$av" "$bv" | sort -V | head -n 1)" = "$av" ]; then echo "<"
-  else echo ">"; fi
-}
-
 # recipe_for <name> <version>: the recipe on origin/main that makes this
 # package: <port>-<version>.recipe for name <port>, or one that declares
 # PROVIDES_<sub> for name <port>_<sub>.
@@ -176,10 +256,7 @@ recipe_for() {
 
 non_recipe() {
   local p
-  for p in "${NON_RECIPE[@]}"; do
-    # shellcheck disable=SC2053	# a pattern on purpose
-    [[ "$1" == $p ]] && return 0
-  done
+  for p in "${NON_RECIPE[@]}"; do [ "$1" = "$p" ] && return 0; done
   return 1
 }
 
@@ -189,7 +266,8 @@ shopt -s nullglob
 for f in "$repo_dir"/packages/*.hpkg; do
   m="$(meta "$f")" || exit 1
   read -r n v _ _ <<< "$m"
-  pub_file[$n]="${pub_file[$n]:+${pub_file[$n]} }$(basename "$f")"
+  valid_name "$n" || die "published $(basename "$f") has an invalid package name \"$n\"; fix the repository by hand."
+  pub_file[$n]="${pub_file[$n]:+${pub_file[$n]}$'\n'}$(basename "$f")"
   if [ -z "${pub_version[$n]:-}" ] || [ "$(vercmp "$v" "${pub_version[$n]}")" = ">" ]; then
     pub_version[$n]="$v"
   fi
@@ -205,6 +283,10 @@ for pkg in "$@"; do
   m="$(meta "$pkg")" || exit 1
   read -r name version arch vendor <<< "$m"
   label="$(basename "$pkg") ($name $version $arch)"
+  if ! valid_name "$name"; then
+    refuse "$(basename "$pkg"): package name \"$name\" is not [a-z0-9_.+] only."
+    continue
+  fi
   case "$arch" in
     x86_64|any) ;;
     *) refuse "$label: architecture $arch; only x86_64 or any packages belong in this repository." ;;
@@ -225,7 +307,7 @@ for pkg in "$@"; do
   fi
   port=""
   if recipe="$(recipe_for "$name" "${version%-*}")"; then
-    port="${recipe%/*}"
+    port="${recipe##*/}"; port="${port%%-*}"	# the recipe's port name
     want="$(git -C "$top" show "$main:$recipe" | sed -n 's/^REVISION="\{0,1\}\([0-9]*\)"\{0,1\}[[:space:]]*$/\1/p' | head -n 1)"
     if [ "$want" != "${version##*-}" ]; then
       if [ "$force" = 1 ]; then
@@ -235,8 +317,8 @@ for pkg in "$@"; do
       fi
     fi
   elif non_recipe "$name"; then
-    [ "$allow_non_recipe" = 1 ] ||
-      refuse "$label: no recipe on RengaPorts main; $name is made outside RengaPorts (NON_RECIPE), publish it with --allow-non-recipe."
+    [ -n "${allowed[$name]:-}" ] ||
+      refuse "$label: no recipe on RengaPorts main; $name is made outside RengaPorts (NON_RECIPE), publish it with --allow-non-recipe=$name."
   else
     refuse "$label: no recipe for $name ${version%-*} on RengaPorts main (<category>/<port>/<port>-${version%-*}.recipe); never publish a package built from another tree's recipe."
   fi
@@ -248,11 +330,11 @@ added=()
 for i in "${!names[@]}"; do
   name="${names[$i]}" target="${targets[$i]}"
   if [ -n "${pub_file[$name]:-}" ]; then
-    for f in ${pub_file[$name]}; do
+    while IFS= read -r f; do
       echo "replaces: $f -> $target"
       rm -f "$repo_dir/packages/$f"
       echo "removes: x86_64/current/packages/$f"
-    done
+    done <<< "${pub_file[$name]}"
   else
     echo "replaces: (none; first $name in the repository) -> $target"
   fi
@@ -262,10 +344,9 @@ done
 # A port's other published packages that this run leaves at their old version.
 for i in "${!names[@]}"; do
   port="${ports[$i]}"; [ -n "$port" ] || continue
-  base="${names[$i]%%_*}"
   for n in "${!pub_file[@]}"; do
     [ -z "${seen[$n]:-}" ] || continue
-    case "$n" in "$base"|"${base}_"*) warn "$n ${pub_version[$n]} of the same port is not in this run; it stays published as it is." ;; esac
+    case "$n" in "$port"|"${port}_"*) warn "$n ${pub_version[$n]} of the same port is not in this run; it stays published as it is." ;; esac
   done
 done 2>&1 | sort -u >&2
 
