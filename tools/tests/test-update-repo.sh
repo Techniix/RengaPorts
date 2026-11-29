@@ -28,6 +28,9 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 # "mktemp -d" of the script and of package_repo stay under $tmp
 export TMPDIR="$tmp/t"
 mkdir -p "$TMPDIR"
+# --remove's default backup goes under $HOME: keep it in $tmp
+export HOME="$tmp/home"
+mkdir -p "$HOME"
 
 passed=0 failed=0
 ok() { echo "PASS $1"; passed=$((passed + 1)); }
@@ -206,6 +209,114 @@ setup
 run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
 if [ "$rc" = 0 ] && grep -qxF "replaces: opence-13-1-x86_64.hpkg -> opence-14-1-x86_64.hpkg" <<< "$out"; then ok non-recipe-allowed
 else bad non-recipe-allowed "exit $rc; $(echo "$out" | tail -n 1)"; fi
+
+# 13. --remove
+# add_published <fixture...>: put more packages on origin's packages branch
+add_published() {
+  local d="$tmp/seed/x86_64/current" f
+  for f; do cp "$fx/$f" "$d/packages/"; done
+  rm -f "$d/repo"
+  "$PACKAGE_REPO" create -q "$d/repo.info" "$d"/packages/*.hpkg
+  git -C "$tmp/seed" add -A && git -C "$tmp/seed" commit -qm more &&
+    git -C "$tmp/seed" push -q "$tmp/origin.git" packages
+}
+# removed_refused <case> <reason pattern> <args...>: as refused, for --remove
+removed_refused() {
+  local name="$1" why="$2"; shift 2
+  setup; add_published orphan-1.0-1-x86_64.hpkg
+  local before; before="$(pkgs_head)"
+  run --remove --backup-dir="$tmp/bk-$name" "$@"
+  if [ "$rc" != 0 ] && [ "$(pkgs_head)" = "$before" ] && grep -qE "$why" <<< "$out" && [ ! -e "$tmp/bk-$name" ]; then ok "$name"
+  else bad "$name" "exit $rc, packages $( [ "$(pkgs_head)" = "$before" ] && echo unchanged || echo "CHANGED to: $(published)"); $(echo "$out" | tail -n 1)"; fi
+}
+removed_refused remove-unknown '^REFUSED: testport-1.0-99: no such package' testport-1.0-99
+removed_refused remove-unknown-among-good '^REFUSED: nope.hpkg: no such package' orphan-1.0-1 nope.hpkg
+removed_refused remove-last-recipe-version '^REFUSED: testport: this would remove its last published version' orphan-1.0-1 testport-1.0-100-x86_64.hpkg
+removed_refused remove-with-init 'do not go together' --init orphan-1.0-1
+
+# (package_repo takes one version per name, so a published name has one
+# file: a recipe package can only lose its last version, a package without
+# a recipe may go.)
+# a package without a recipe, by file name (a path): removed (with a note),
+# backed up, index rebuilt
+setup; add_published orphan-1.0-1-x86_64.hpkg
+run --remove --backup-dir="$tmp/bk1" "/somewhere/orphan-1.0-1-x86_64.hpkg"
+git -C "$tmp/origin.git" show refs/heads/packages:x86_64/current/repo > "$tmp/repo" 2>/dev/null
+idx="$("$PACKAGE_REPO" list "$tmp/repo" 2>/dev/null | awk '/^packages:/ { p = 1; next } p && /^\t/ { print $1 }' | sort | tr '\n' ' ')"
+if [ "$rc" = 0 ] && [ "$(published)" = "opence-13-1-x86_64.hpkg testport-1.0-100-x86_64.hpkg " ] &&
+  grep -qxF "removes: x86_64/current/packages/orphan-1.0-1-x86_64.hpkg (orphan 1.0-1)" <<< "$out" &&
+  grep -qxF "backup: $tmp/bk1 (1 files; publish them again with tools/update-repo.sh to undo)" <<< "$out" &&
+  cmp -s "$tmp/bk1/orphan-1.0-1-x86_64.hpkg" "$fx/orphan-1.0-1-x86_64.hpkg" &&
+  grep -q "every version of orphan goes (no recipe on main)" <<< "$out" &&
+  [ "$idx" = "opence testport " ]; then ok remove-no-recipe-package
+else bad remove-no-recipe-package "exit $rc, published: $(published), index: $idx; $(echo "$out" | tr '\n' '|')"; fi
+
+# by name-version, the default backup directory
+setup; add_published orphan-1.0-1-x86_64.hpkg
+run --remove orphan-1.0-1
+bk="$HOME/renga-repo-removed/$(date +%Y-%m-%d)"
+if [ "$rc" = 0 ] && cmp -s "$bk/orphan-1.0-1-x86_64.hpkg" "$fx/orphan-1.0-1-x86_64.hpkg" &&
+  grep -q "^backup: $bk " <<< "$out"; then ok remove-default-backup
+else bad remove-default-backup "exit $rc; $(echo "$out" | tail -n 2 | tr '\n' '|')"; fi
+
+# a non-recipe package may go entirely
+setup
+run --remove --backup-dir="$tmp/bk2" opence-13-1
+if [ "$rc" = 0 ] && [ "$(published)" = "testport-1.0-100-x86_64.hpkg " ] && grep -q "every version of opence goes" <<< "$out"; then ok remove-non-recipe-entirely
+else bad remove-non-recipe-entirely "exit $rc, published: $(published)"; fi
+
+# --force removes the last version of a recipe package, with a warning
+setup
+run --remove --force --backup-dir="$tmp/bk3" testport-1.0-100
+if [ "$rc" = 0 ] && [ "$(published)" = "opence-13-1-x86_64.hpkg " ] && grep -q "^WARNING: --force: removing the last published version of testport" <<< "$out"; then ok remove-force-last
+else bad remove-force-last "exit $rc, published: $(published)"; fi
+
+# --no-push: nothing pushed, no backup
+setup; add_published orphan-1.0-1-x86_64.hpkg
+before="$(pkgs_head)"
+run --remove --no-push --backup-dir="$tmp/bk4" orphan-1.0-1
+if [ "$rc" = 0 ] && [ "$(pkgs_head)" = "$before" ] && [ ! -e "$tmp/bk4" ] && grep -q "^backup: none with --no-push" <<< "$out"; then ok remove-no-push
+else bad remove-no-push "exit $rc; $(echo "$out" | tail -n 1)"; fi
+
+# fetch failure of the packages branch: abort
+setup; add_published orphan-1.0-1-x86_64.hpkg
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/git" <<EOF
+#!/bin/sh
+for a; do [ "\$a" = fetch ] && f=1; [ "\$a" = packages ] && p=1; done
+[ -n "\${f:-}" ] && [ -n "\${p:-}" ] && { echo "fatal: unable to access (simulated)" >&2; exit 128; }
+exec "$real_git" "\$@"
+EOF
+chmod +x "$tmp/bin/git"
+before="$(pkgs_head)"
+out="$(cd "$tmp/clone" && PATH="$tmp/bin:$PATH" tools/update-repo.sh --remove --backup-dir="$tmp/bk5" orphan-1.0-1 2>&1)" && rc=0 || rc=$?
+if [ "$rc" != 0 ] && [ "$(pkgs_head)" = "$before" ] && grep -q "^ERROR: fetching the packages branch failed" <<< "$out"; then ok remove-fetch-failure
+else bad remove-fetch-failure "exit $rc; $(echo "$out" | tail -n 1)"; fi
+rm -rf "${tmp:?}/bin"
+
+# lease: a concurrent publish between fetch and push survives; the backup
+# was made before the push
+setup; add_published orphan-1.0-1-x86_64.hpkg
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/git" <<EOF
+#!/bin/sh
+for a; do
+  if [ "\$a" = push ] && [ ! -e "$tmp/raced2" ]; then
+    touch "$tmp/raced2"
+    t=\$("$real_git" -C "$tmp/origin.git" rev-parse refs/heads/packages^{tree})
+    c=\$(echo concurrent | "$real_git" -C "$tmp/origin.git" commit-tree "\$t")
+    "$real_git" -C "$tmp/origin.git" update-ref refs/heads/packages "\$c"
+    echo "\$c" > "$tmp/concurrent2"
+  fi
+done
+exec "$real_git" "\$@"
+EOF
+chmod +x "$tmp/bin/git"
+out="$(cd "$tmp/clone" && PATH="$tmp/bin:$PATH" tools/update-repo.sh --remove --backup-dir="$tmp/bk6" orphan-1.0-1 2>&1)" && rc=0 || rc=$?
+if [ "$rc" != 0 ] && [ -f "$tmp/concurrent2" ] && [ "$(pkgs_head)" = "$(cat "$tmp/concurrent2")" ] &&
+  grep -q "^ERROR: push refused" <<< "$out" && [ -f "$tmp/bk6/orphan-1.0-1-x86_64.hpkg" ]; then ok remove-lease
+else bad remove-lease "exit $rc; $(echo "$out" | tail -n 1)"; fi
+rm -rf "${tmp:?}/bin"
 
 # 12. version order as BPackageVersion::Compare
 setup

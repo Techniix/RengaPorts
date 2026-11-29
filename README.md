@@ -115,6 +115,19 @@ lease on the commit it fetched, so a concurrent publish makes it fail
 instead of being overwritten. `tools/tests/test-update-repo.sh` tests these
 guards against a local stand-in repository.
 
+Published packages are taken out through the same path:
+
+```sh
+tools/update-repo.sh --remove [--no-push] <file-or-name-version-revision>...
+```
+
+It refuses names it cannot find and the removal of the last published
+version of a package that has a recipe on `main` (`--force` overrides);
+packages made outside this repository may go entirely. It prints a
+`removes:` line for every file, saves the removed files to
+`~/renga-repo-removed/<date>/` (`--backup-dir=<dir>`) before it pushes, and
+pushes with the same lease. Publishing the saved files again undoes it.
+
 ## Licences
 
 Each port keeps the licence of the software it packages; recipes and

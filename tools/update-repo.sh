@@ -1,8 +1,11 @@
 #!/bin/bash
-# Adds packages to the RengaPorts package repository and publishes it.
+# Adds packages to the RengaPorts package repository (or removes them) and
+# publishes it.
 #
 #   tools/update-repo.sh [--no-push] [--force] [--allow-non-recipe=<name>[,<name>...]]
 #                        [--init] <package.hpkg>...
+#   tools/update-repo.sh --remove [--no-push] [--force] [--backup-dir=<dir>]
+#                        <file-or-name-version>...
 #   tools/update-repo.sh --info <package.hpkg>...   name version arch vendor
 #   tools/update-repo.sh --vercmp <a> <b>           <, = or > (Haiku order)
 #
@@ -33,6 +36,21 @@
 #   - the push is --force-with-lease against the packages commit fetched at
 #     the start: a push by the import workflow or another run in between
 #     makes this one fail instead of being overwritten. Run it again then.
+#
+# --remove takes published packages out through the same path (fetch,
+# lease, index rebuild). Each argument is a published file name (with or
+# without .hpkg, or a path ending in one) or <name>-<version>-<revision>, as
+# the package's contents say. Refused: an argument that matches no published
+# package; removing the last published version of a package that has a
+# recipe on origin/main (once published, a recipe package stays published;
+# --force overrides with a warning). Packages made outside RengaPorts
+# (NON_RECIPE) and packages with no recipe may be removed entirely. Every
+# file gets a "removes:" line. Before the push, the removed files are saved
+# to a backup directory (--backup-dir, else $RENGA_REPO_BACKUP, else
+# ~/renga-repo-removed/<YYYY-MM-DD>), and the push happens only once every
+# copy compares equal; publishing them again undoes the removal (--force if
+# a newer version of the name is published). --no-push removes nothing from
+# origin and makes no backup.
 #
 # package_repo: on Renga it is in the PATH; on a Linux host, tools/host/
 # package_repo (or PACKAGE_REPO pointing at the one from a Renga build tree,
@@ -73,6 +91,7 @@ VENDOR="Techniix"
 
 top="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 push=1 force=0 init=0 mode=publish
+backup="${RENGA_REPO_BACKUP:-$HOME/renga-repo-removed/$(date +%Y-%m-%d)}"
 declare -A allowed=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -90,6 +109,8 @@ while [ $# -gt 0 ]; do
     --allow-non-recipe) die "--allow-non-recipe needs the names: --allow-non-recipe=<name>[,<name>...]" ;;
     --init) init=1 ;;
     --info) mode=info ;;
+    --remove) mode=remove ;;
+    --backup-dir=*) backup="${1#*=}"; [ -n "$backup" ] || die "--backup-dir= needs a directory" ;;
     --vercmp) mode=vercmp ;;
     --) shift; break ;;
     -*) die "unknown option $1" ;;
@@ -97,7 +118,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ $# -gt 0 ] || die "usage: $0 [--no-push] [--force] [--allow-non-recipe=<name>,...] [--init] <package.hpkg>..."
+[ $# -gt 0 ] || die "usage: $0 [--no-push] [--force] [--allow-non-recipe=<name>,...] [--init] <package.hpkg>... | --remove [--no-push] [--force] [--backup-dir=<dir>] <file-or-name-version>..."
+if [ "$mode" = remove ]; then
+  [ "$init" = 0 ] || die "--remove and --init do not go together."
+  [ ${#allowed[@]} -eq 0 ] || die "--allow-non-recipe is for publishing, not --remove."
+fi
 
 # natural <a> <b>: -1, 0 or 1, numeric-aware (runs of digits by value, so
 # "01" equals "1"), as Haiku's NaturalCompare (a numeric-sorting collator).
@@ -262,21 +287,84 @@ non_recipe() {
 }
 
 # The published packages, by name (from their contents).
-declare -A pub_file pub_version
+declare -A pub_file pub_version pub_meta
 shopt -s nullglob
 for f in "$repo_dir"/packages/*.hpkg; do
   m="$(meta "$f")" || exit 1
   read -r n v _ _ <<< "$m"
   valid_name "$n" || die "published $(basename "$f") has an invalid package name \"$n\"; fix the repository by hand."
   pub_file[$n]="${pub_file[$n]:+${pub_file[$n]}$'\n'}$(basename "$f")"
+  pub_meta[$(basename "$f")]="$n $v"
   if [ -z "${pub_version[$n]:-}" ] || [ "$(vercmp "$v" "${pub_version[$n]}")" = ">" ]; then
     pub_version[$n]="$v"
   fi
 done
 
-# Check every package before changing anything.
+# has_recipe <name>: does any recipe on origin/main make a package of this
+# name (any version)?
+has_recipe() {
+  local r base
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    base="${r##*/}"; base="${base%%-*}"
+    [ "$1" = "$base" ] && return 0
+    case "$1" in
+      "${base}_"*) git -C "$top" show "$main:$r" | grep -q "^PROVIDES_${1#"${base}"_}=" && return 0 ;;
+    esac
+  done <<< "$main_recipes"
+  return 1
+}
+
 refused=0
 refuse() { echo "REFUSED: $*" >&2; refused=1; }
+added=()
+removed=()
+if [ "$mode" = remove ]; then
+  declare -A gone gone_names
+  for a in "$@"; do
+    b="$(basename "$a")"; b="${b%.hpkg}"
+    f=""
+    for p in "${!pub_meta[@]}"; do
+      read -r n v <<< "${pub_meta[$p]}"
+      if [ "$p" = "$b.hpkg" ] || [ "$b" = "$n-$v" ]; then f="$p"; break; fi
+    done
+    if [ -z "$f" ]; then
+      refuse "$a: no such package in the repository (give a published file name or <name>-<version>-<revision>)."
+      continue
+    fi
+    gone[$f]=1
+    read -r n _ <<< "${pub_meta[$f]}"
+    gone_names[$n]=1
+  done
+  for n in "${!gone_names[@]}"; do
+    left=0
+    while IFS= read -r f; do [ -n "${gone[$f]:-}" ] || left=$((left + 1)); done <<< "${pub_file[$n]}"
+    [ "$left" = 0 ] || continue
+    if non_recipe "$n"; then
+      echo "note: every version of $n goes (made outside RengaPorts, NON_RECIPE)."
+    elif has_recipe "$n"; then
+      if [ "$force" = 1 ]; then
+        warn "--force: removing the last published version of $n, which has a recipe on main."
+      else
+        refuse "$n: this would remove its last published version, and it has a recipe on main (a recipe package stays published; --force to remove it anyway)."
+      fi
+    else
+      echo "note: every version of $n goes (no recipe on main)."
+    fi
+  done
+  [ "$refused" = 0 ] || die "nothing removed (see REFUSED above)."
+  mkdir -p "$tmp/removed"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    cp "$repo_dir/packages/$f" "$tmp/removed/$f"
+    rm -f "$repo_dir/packages/$f"
+    echo "removes: x86_64/current/packages/$f (${pub_meta[$f]})"
+    removed+=("$f")
+  done < <(printf '%s\n' "${!gone[@]}" | sort)
+fi
+
+if [ "$mode" = publish ]; then
+# Check every package before changing anything.
 declare -A seen
 names=() files=() targets=() ports=()
 for pkg in "$@"; do
@@ -327,7 +415,6 @@ for pkg in "$@"; do
 done
 [ "$refused" = 0 ] || die "nothing published (see REFUSED above)."
 
-added=()
 for i in "${!names[@]}"; do
   name="${names[$i]}" target="${targets[$i]}"
   if [ -n "${pub_file[$name]:-}" ]; then
@@ -350,6 +437,7 @@ for i in "${!names[@]}"; do
     case "$n" in "$port"|"${port}_"*) warn "$n ${pub_version[$n]} of the same port is not in this run; it stays published as it is." ;; esac
   done
 done 2>&1 | sort -u >&2
+fi
 
 packages=("$repo_dir"/packages/*.hpkg)
 [ ${#packages[@]} -gt 0 ] || die "the repository has no packages."
@@ -371,6 +459,24 @@ sha256sum "$repo_dir/repo" | cut -d' ' -f1 > "$repo_dir/repo.sha256"
 } > "$repo_dir/index.html"
 touch "$work/.nojekyll"
 
+if [ "$mode" = remove ]; then
+  if [ "$push" = 0 ]; then
+    echo "backup: none with --no-push (a real run saves the ${#removed[@]} removed files to $backup first)."
+  else
+    mkdir -p "$backup" || die "cannot create the backup directory $backup; nothing removed."
+    for f in "${removed[@]}"; do
+      if [ -e "$backup/$f" ]; then
+        cmp -s "$tmp/removed/$f" "$backup/$f" ||
+          die "$backup/$f exists and differs; nothing removed (choose another --backup-dir)."
+      else
+        cp "$tmp/removed/$f" "$backup/$f"
+      fi
+      cmp -s "$tmp/removed/$f" "$backup/$f" || die "the backup of $f in $backup does not compare equal; nothing removed."
+    done
+    echo "backup: $backup (${#removed[@]} files; publish them again with tools/update-repo.sh to undo)"
+  fi
+fi
+
 if [ "$push" = 0 ]; then
   out="$(mktemp -d)"
   cp -a "$work/." "$out/"
@@ -381,7 +487,12 @@ fi
 
 git -C "$work" add -A
 tree="$(git -C "$work" write-tree)"
-commit="$(git -C "$work" commit-tree "$tree" -m "Update ${added[*]}")"
+if [ "$mode" = remove ]; then msg="Remove ${removed[*]}"; else msg="Update ${added[*]}"; fi
+commit="$(git -C "$work" commit-tree "$tree" -m "$msg")"
 git -C "$top" push -q --force-with-lease="$lease" origin "$commit:refs/heads/packages" ||
   die "push refused: the packages branch changed since it was fetched (the import workflow or another run published meanwhile), or origin cannot be reached. Nothing was overwritten; run this again."
-echo "Published. Renga picks it up on the next 'pkgman refresh' or update."
+if [ "$mode" = remove ]; then
+  echo "Published the removal. Renga sees it on the next 'pkgman refresh'; the files are in $backup."
+else
+  echo "Published. Renga picks it up on the next 'pkgman refresh' or update."
+fi
