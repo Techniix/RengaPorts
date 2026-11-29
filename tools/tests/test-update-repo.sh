@@ -1,0 +1,227 @@
+#!/bin/bash
+# Tests for tools/update-repo.sh, on Linux, against a local bare "origin"
+# (never the real repository) with the small packages in fixtures/ and
+# tools/host/package_repo.
+#
+#   tools/tests/test-update-repo.sh [<update-repo.sh to test>]
+#
+# Default: this tree's tools/update-repo.sh. To see the old script fail:
+#   git show <old commit>:tools/update-repo.sh > /tmp/old.sh
+#   tools/tests/test-update-repo.sh /tmp/old.sh
+#
+# Each case states what must happen; a refusal must leave origin's packages
+# branch exactly as it was. Exit status: 0 when every case passed.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+top="$(cd "$here/../.." && pwd)"
+script="$(readlink -f "${1:-$top/tools/update-repo.sh}")"
+fx="$here/fixtures"
+export PACKAGE_REPO="$top/tools/host/package_repo"
+real_git="$(command -v git)"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+# "mktemp -d" of the script and of package_repo stay under $tmp
+export TMPDIR="$tmp/t"
+mkdir -p "$TMPDIR"
+
+passed=0 failed=0
+ok() { echo "PASS $1"; passed=$((passed + 1)); }
+bad() { echo "FAIL $1: $2"; failed=$((failed + 1)); }
+
+# origin: main with a recipe tree and repo.info; packages with testport
+# 1.0-100 and opence 13-1, as update-repo.sh publishes them.
+setup() {
+  rm -rf "$tmp/origin.git" "$tmp/seed" "$tmp/clone"
+  git init -q --bare -b main "$tmp/origin.git"
+  git init -q -b main "$tmp/seed"
+  mkdir -p "$tmp/seed/repository/x86_64" "$tmp/seed/media-libs/testport"
+  cp "$top/repository/x86_64/repo.info" "$tmp/seed/repository/x86_64/"
+  cat > "$tmp/seed/media-libs/testport/testport-1.0.recipe" <<'EOF'
+SUMMARY="test port"
+REVISION="101"
+PROVIDES="testport = $portVersion"
+PROVIDES_devel="testport_devel = $portVersion"
+EOF
+  git -C "$tmp/seed" add -A && git -C "$tmp/seed" commit -qm main
+  git -C "$tmp/seed" push -q "$tmp/origin.git" main
+  git -C "$tmp/seed" checkout -q --orphan packages
+  git -C "$tmp/seed" rm -rq --cached .
+  rm -rf "${tmp:?}/seed/repository" "${tmp:?}/seed/media-libs"
+  local d="$tmp/seed/x86_64/current"
+  mkdir -p "$d/packages"
+  cp "$top/repository/x86_64/repo.info" "$d/"
+  cp "$fx/testport-1.0-100-x86_64.hpkg" "$fx/opence-13-1-x86_64.hpkg" "$d/packages/"
+  "$PACKAGE_REPO" create -q "$d/repo.info" "$d"/packages/*.hpkg
+  git -C "$tmp/seed" add -A && git -C "$tmp/seed" commit -qm packages
+  git -C "$tmp/seed" push -q "$tmp/origin.git" packages
+  git clone -q "$tmp/origin.git" "$tmp/clone"
+  mkdir -p "$tmp/clone/tools"
+  cp "$script" "$tmp/clone/tools/update-repo.sh"
+  chmod +x "$tmp/clone/tools/update-repo.sh"
+}
+
+pkgs_head() { git -C "$tmp/origin.git" rev-parse -q --verify refs/heads/packages || echo none; }
+published() { git -C "$tmp/origin.git" ls-tree --name-only refs/heads/packages x86_64/current/packages/ 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' '; }
+
+# run <args...>: update-repo.sh in the clone; sets out and rc
+run() {
+  out="$(cd "$tmp/clone" && tools/update-repo.sh "$@" 2>&1)" && rc=0 || rc=$?
+}
+
+# refused <case> <reason pattern> <args...>: must fail, print a line
+# matching the pattern (grep -E) and leave origin's packages untouched
+refused() {
+  local name="$1" why="$2"; shift 2
+  setup
+  local before; before="$(pkgs_head)"
+  run "$@"
+  if [ "$rc" != 0 ] && [ "$(pkgs_head)" = "$before" ] && grep -qE "$why" <<< "$out"; then ok "$name"
+  else bad "$name" "exit $rc, packages $( [ "$(pkgs_head)" = "$before" ] && echo unchanged || echo "CHANGED to: $(published)"); $(echo "$out" | tail -n 1)"; fi
+}
+
+vendor_pkg="$tmp/vendor/testport-1.0-101-x86_64.hpkg"
+mkdir -p "$tmp/vendor" && cp "$fx/vendor-testport-1.0-101-x86_64.hpkg" "$vendor_pkg"
+
+# 1. vendor: a package HaikuPorter made with HaikuPorts' vendor, under a
+#    Renga-looking name, is refused (also with --force)
+refused vendor "^REFUSED: .*vendor 'Haiku Project'" "$vendor_pkg"
+refused vendor-force "^REFUSED: .*vendor 'Haiku Project'" --force "$vendor_pkg"
+# 2. version: lower and equal revisions are refused
+refused lower-revision '^REFUSED: .*not newer than the published testport 1.0-100' "$fx/testport-1.0-99-x86_64.hpkg"
+refused same-revision '^REFUSED: .*not newer than the published testport 1.0-100' "$fx/testport-1.0-100-x86_64.hpkg"
+refused same-opence '^REFUSED: .*not newer than the published opence 13-1' --allow-non-recipe=opence "$fx/opence-13-1-x86_64.hpkg"
+# 3. recipe: no recipe on main, a subpackage the recipe does not declare,
+#    a revision other than the recipe's
+refused no-recipe '^REFUSED: .*no recipe for orphan 1.0' "$fx/orphan-1.0-1-x86_64.hpkg"
+refused no-recipe-even-allowed 'orphan is not a package made outside RengaPorts' --allow-non-recipe=orphan "$fx/orphan-1.0-1-x86_64.hpkg"
+refused undeclared-subpackage '^REFUSED: .*no recipe for testport_extra 1.0' "$fx/testport_extra-1.0-101-x86_64.hpkg"
+refused recipe-revision '^REFUSED: .*revision 102, but main.s .*testport-1.0.recipe has REVISION "101"' "$fx/testport-1.0-102-x86_64.hpkg"
+# 4. non-recipe packages need --allow-non-recipe
+refused non-recipe-without-flag '^REFUSED: .*--allow-non-recipe' "$fx/opence-14-1-x86_64.hpkg"
+# 4b. the permission is per name: an "opence" asset that is really
+#    haiku_loader is refused with --allow-non-recipe=opence; the bare flag
+#    and names outside NON_RECIPE are refused; --info shows the real name
+#    (the import workflow checks it before calling the script)
+fake_opence="$tmp/vendor/opence-14-1-x86_64.hpkg"
+cp "$fx/fake-opence-haiku_loader.hpkg" "$fake_opence"
+refused non-recipe-name-scoped '^REFUSED: .*haiku_loader.*--allow-non-recipe=haiku_loader' --allow-non-recipe=opence "$fake_opence"
+refused non-recipe-bare-flag 'needs the names' --allow-non-recipe "$fx/opence-14-1-x86_64.hpkg"
+refused non-recipe-unlisted 'webpositive is not a package made outside RengaPorts' --allow-non-recipe=webpositive "$fx/opence-14-1-x86_64.hpkg"
+info="$(cd "$tmp/clone" && tools/update-repo.sh --info "$fake_opence" 2>&1)"
+if [ "${info%% *}" = haiku_loader ]; then ok info-real-name; else bad info-real-name "--info gave: $info"; fi
+# 4c. a package name outside [a-z0-9_.+] is refused
+refused invalid-name 'package name "test@port" is not' "$fx/badname-1.0-101-x86_64.hpkg"
+
+# 5. one bad package stops the whole run
+refused all-or-nothing '^REFUSED: .*orphan' "$fx/testport-1.0-101-x86_64.hpkg" "$fx/orphan-1.0-1-x86_64.hpkg"
+
+# 6. fetch failure: fetching the packages branch fails (fetch URL broken),
+#    pushing would work; nothing may be published from an empty repository
+setup
+git -C "$tmp/clone" config remote.origin.pushurl "$tmp/origin.git"
+before="$(pkgs_head)"
+# main is fetched first: give it a working fetch for main only
+git -C "$tmp/clone" config remote.origin.url "$tmp/missing.git"
+run "$fx/testport-1.0-101-x86_64.hpkg"
+if [ "$rc" != 0 ] && [ "$(pkgs_head)" = "$before" ] && grep -q "^ERROR: fetching" <<< "$out"; then ok fetch-failure-main
+else bad fetch-failure-main "exit $rc; packages now: $(published)"; fi
+# the same with main reachable and only packages failing: a fake "git"
+# that fails "fetch ... packages"
+setup
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/git" <<EOF
+#!/bin/sh
+for a; do [ "\$a" = fetch ] && f=1; [ "\$a" = packages ] && p=1; done
+[ -n "\${f:-}" ] && [ -n "\${p:-}" ] && { echo "fatal: unable to access (simulated)" >&2; exit 128; }
+exec "$real_git" "\$@"
+EOF
+chmod +x "$tmp/bin/git"
+before="$(pkgs_head)"
+out="$(cd "$tmp/clone" && PATH="$tmp/bin:$PATH" tools/update-repo.sh "$fx/testport-1.0-101-x86_64.hpkg" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" != 0 ] && [ "$(pkgs_head)" = "$before" ] && grep -q "^ERROR: fetching the packages branch failed" <<< "$out"; then ok fetch-failure-packages
+else bad fetch-failure-packages "exit $rc; packages now: $(published) (was: testport-1.0-100 opence-13-1)"; fi
+rm -rf "${tmp:?}/bin"
+
+# 7. --init: refused while origin has a packages branch; on an origin
+#    without one it makes the first repository
+refused init-existing 'already has a packages branch' --init --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+setup
+git -C "$tmp/origin.git" update-ref -d refs/heads/packages
+run --init "$fx/testport-1.0-101-x86_64.hpkg"
+if [ "$rc" = 0 ] && [ "$(published)" = "testport-1.0-101-x86_64.hpkg " ]; then ok init-new
+else bad init-new "exit $rc, published: $(published); $(echo "$out" | tail -n 1)"; fi
+
+# 8. lease: another publish lands between the fetch and the push (a fake
+#    "git" pushes a concurrent commit to origin first); it must survive
+setup
+cat > "$tmp/race-git" <<EOF
+#!/bin/sh
+for a; do
+  if [ "\$a" = push ] && [ ! -e "$tmp/raced" ]; then
+    touch "$tmp/raced"
+    t=\$("$real_git" -C "$tmp/origin.git" rev-parse refs/heads/packages^{tree})
+    c=\$(echo concurrent | "$real_git" -C "$tmp/origin.git" commit-tree "\$t")
+    "$real_git" -C "$tmp/origin.git" update-ref refs/heads/packages "\$c"
+    echo "\$c" > "$tmp/concurrent"
+  fi
+done
+exec "$real_git" "\$@"
+EOF
+mkdir -p "$tmp/bin" && mv "$tmp/race-git" "$tmp/bin/git" && chmod +x "$tmp/bin/git"
+rm -f "$tmp/raced" "$tmp/concurrent"
+out="$(cd "$tmp/clone" && PATH="$tmp/bin:$PATH" tools/update-repo.sh "$fx/testport-1.0-101-x86_64.hpkg" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" != 0 ] && [ -f "$tmp/concurrent" ] && [ "$(pkgs_head)" = "$(cat "$tmp/concurrent")" ] && grep -q "^ERROR: push refused" <<< "$out"; then ok lease
+else bad lease "exit $rc; the concurrent publish was $( [ -f "$tmp/concurrent" ] && [ "$(pkgs_head)" = "$(cat "$tmp/concurrent")" ] && echo kept || echo OVERWRITTEN)"; fi
+rm -rf "${tmp:?}/bin"
+
+# 9. a good publish: testport and testport_devel 1.0-101 replace testport
+#    1.0-100, opence stays; every replacement and removal is printed
+setup
+run "$fx/testport-1.0-101-x86_64.hpkg" "$fx/testport_devel-1.0-101-x86_64.hpkg"
+want="opence-13-1-x86_64.hpkg testport-1.0-101-x86_64.hpkg testport_devel-1.0-101-x86_64.hpkg "
+if [ "$rc" = 0 ] && [ "$(published)" = "$want" ] &&
+  grep -qxF "replaces: testport-1.0-100-x86_64.hpkg -> testport-1.0-101-x86_64.hpkg" <<< "$out" &&
+  grep -qxF "removes: x86_64/current/packages/testport-1.0-100-x86_64.hpkg" <<< "$out" &&
+  grep -q "^replaces: .* -> testport_devel-1.0-101-x86_64.hpkg$" <<< "$out"; then ok publish
+else bad publish "exit $rc, published: $(published); output: $(echo "$out" | tr '\n' '|')"; fi
+# the published index lists exactly these packages
+git -C "$tmp/origin.git" show refs/heads/packages:x86_64/current/repo > "$tmp/repo" 2>/dev/null
+idx="$("$PACKAGE_REPO" list "$tmp/repo" 2>/dev/null | awk '/^packages:/ { p = 1; next } p && /^\t/ { print $1 }' | sort | tr '\n' ' ')"
+if [ "$rc" = 0 ] && [ "$idx" = "opence testport testport_devel " ]; then ok publish-index
+else bad publish-index "index lists: $idx"; fi
+
+# 10. --force publishes an equal version, with a loud warning
+setup
+run --force "$fx/testport-1.0-100-x86_64.hpkg"
+if [ "$rc" = 0 ] && grep -q "^WARNING: --force: .*the same version" <<< "$out"; then ok force-warns
+else bad force-warns "exit $rc; $(echo "$out" | tr '\n' '|')"; fi
+
+# 11. non-recipe package with --allow-non-recipe: published
+setup
+run --allow-non-recipe=opence "$fx/opence-14-1-x86_64.hpkg"
+if [ "$rc" = 0 ] && grep -qxF "replaces: opence-13-1-x86_64.hpkg -> opence-14-1-x86_64.hpkg" <<< "$out"; then ok non-recipe-allowed
+else bad non-recipe-allowed "exit $rc; $(echo "$out" | tail -n 1)"; fi
+
+# 12. version order as BPackageVersion::Compare
+setup
+while read -r a want b; do
+  got="$(cd "$tmp/clone" && tools/update-repo.sh --vercmp "$a" "$b" 2>&1)"
+  if [ "$got" = "$want" ]; then ok "vercmp $a $want $b"; else bad "vercmp $a $want $b" "got $got"; fi
+done <<'EOF'
+1.0~RC1 > 1.0~beta1
+1.2a > 1.2.1
+1.01 = 1.1
+3.4.16-106 > 3.4.16-99
+1.10.0 > 1.9.19
+0.2~git20261022 < 0.2
+1.0 = 1.0-0
+r1~beta6_hrev60381_305-1 > r1~beta6_hrev60381_273-1
+EOF
+
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

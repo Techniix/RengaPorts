@@ -203,9 +203,12 @@ Renga specifics:
   preferred (priority 1 against 2), so its package replaces the HaikuPorts
   one, even when HaikuPorts has a newer version. Bump the Renga package
   when HaikuPorts updates, or remove it once HaikuPorts has what it needed.
-- **Publishing.** Build the `.hpkg` with HaikuPorter, then run
-  `tools/update-repo.sh <package>.hpkg` (see the README). Commit the recipe
-  and patches to `main` in the same change.
+- **Publishing.** Merge the recipe and patches to `main` first, build the
+  `.hpkg` with HaikuPorter from that recipe, then run
+  `tools/update-repo.sh <package>.hpkg` (see the README). It refuses a
+  package whose recipe and `REVISION` are not on `origin/main`, one with a
+  vendor other than `Techniix`, and one not newer than the published
+  version.
 
 ## 6. Documentation and commits
 
