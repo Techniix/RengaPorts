@@ -50,8 +50,9 @@ NON_RECIPE=(
   # The Renga system packages, made by the Renga build (build/jam/packages/
   # in Techniix/haiku: Haiku, HaikuDevel, HaikuLoader, HaikuDataTranslators,
   # HaikuExtras, HaikuSource) for the system update path. The bootstrap
-  # build's package is also named "haiku" and must never be published; it is
-  # told apart by its version, not its name. Not listed on purpose, so they
+  # build's package (build/jam/packages/HaikuBootstrap) is also named
+  # "haiku"; this script does not tell it apart, so never pass one (publish
+  # only the packages of a renga-* image build). Not listed on purpose, so they
   # stay refused: haiku_unittests, haiku_cross_devel*, the secondary-
   # architecture packages (haiku_<arch>, haiku_<arch>_devel; x86_64 Renga
   # builds none), and webpositive, netfs, userland_fs and makefile_engine
