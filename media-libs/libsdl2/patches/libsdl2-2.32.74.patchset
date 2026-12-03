@@ -1,7 +1,7 @@
-From 179831f552e3e57884287de8688659494376eb6c Mon Sep 17 00:00:00 2001
+From b36362003b893a960cc8512809f2c5b3fd572335 Mon Sep 17 00:00:00 2001
 From: Techniix <techniix@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 01:23:33 -0500
-Subject: [PATCH] Renga: build on Haiku
+Subject: [PATCH 1/2] Renga: build on Haiku
 
 SDL3 defines no SDL_PLATFORM_UNIX on Haiku (the compiler has no
 __unix__), so sdl2-compat stopped at "Please define your platform".
@@ -76,5 +76,37 @@ index b185240..affea2b 100644
  #warning Please implement this for your platform.
  static void OS_GetExeName(char *buf, const unsigned maxpath, bool *use_base_path)
 -- 
-2.43.0
+2.56.0
+
+
+From 79a587a80a1f049001d2ce4216c921bf8340ef4d Mon Sep 17 00:00:00 2001
+From: Techniix <techniix@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 21:27:58 +0000
+Subject: [PATCH 2/2] Renga: declare _exit() for DynApiExitProcess()
+
+DynApiExitProcess() calls _exit() on Haiku, but SDL_dynapi.c includes
+no <unistd.h> there. GCC 14 and later make the implicit declaration an
+error (-Wimplicit-function-declaration), so the build stopped with GCC
+15.3 (libsdl2 2.32.74-100 was built with an older compiler).
+---
+ src/dynapi/SDL_dynapi.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/dynapi/SDL_dynapi.c b/src/dynapi/SDL_dynapi.c
+index eb187fd..a164468 100644
+--- a/src/dynapi/SDL_dynapi.c
++++ b/src/dynapi/SDL_dynapi.c
+@@ -38,6 +38,10 @@
+ #include <dos.h>
+ #endif
+ 
++#if defined(SDL_PLATFORM_HAIKU)
++#include <unistd.h> /* _exit(), in DynApiExitProcess() */
++#endif
++
+ 
+ /* This is the version of the dynamic API. This doesn't match the SDL version
+    and should not change until there's been a major revamp in API/ABI.
+-- 
+2.56.0
 
