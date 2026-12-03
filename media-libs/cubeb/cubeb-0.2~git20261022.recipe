@@ -17,7 +17,14 @@ LICENSE="ISC"
 REVISION="101"
 # Revisions from 100 up for Renga builds of HaikuPorts packages (README).
 gitRevision="dcd7cddafa4b95776cf5d117549ad58e17f23764"
-SOURCE_URI="git+https://github.com/mozilla/cubeb.git#$gitRevision"
+# GitHub's archive of the commit, with its checksum: HaikuPorter refuses a
+# git source without one unless ALLOW_UNSAFE_SOURCES is set, which the build
+# VM's haikuports.conf does not. The archive has no submodules (googletest,
+# sanitizers-cmake, the Rust back ends); none is used with the options below.
+SOURCE_URI="https://github.com/mozilla/cubeb/archive/$gitRevision.tar.gz"
+CHECKSUM_SHA256="8b0b53042b87ba3117131fe5dec6926d0d60635fd12753d9cb957df006005fb1"
+SOURCE_FILENAME="cubeb-$gitRevision.tar.gz"
+SOURCE_DIR="cubeb-$gitRevision"
 PATCHES="cubeb-$portVersion.patchset"
 
 ARCHITECTURES="x86_64"
