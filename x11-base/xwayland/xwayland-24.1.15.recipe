@@ -195,7 +195,7 @@ BUILD()
 		-Dxdmcp=false \
 		-Dlisten_tcp=false \
 		-Dlisten_local=false \
-		-Dlisten_unix=true \
+		-Dlisten_unix=false \
 		-Dmitshm=true \
 		-Dinput_thread=false \
 		-Dsystemd_notify=false \
@@ -234,6 +234,32 @@ INSTALL()
 	# (Xwayland is started by the compositor, never from a menu)
 	rm -rf $includeDir $libDir/pkgconfig $dataDir/pkgconfig \
 		$dataDir/doc/xorgproto $dataDir/applications
+
+	# the licence texts of the libraries built into Xwayland and xkbcomp
+	# (MIT/X11 terms: the notices go with binary copies)
+	local licenses=$dataDir/licenses/xwayland
+	mkdir -p $licenses/xorgproto
+	cp COPYING $licenses/xorg-server
+	cp "$sourceDir2"/COPYING-* $licenses/xorgproto/
+	cp "$sourceDir3/COPYING" $licenses/libxcvt
+	cp "$sourceDir4/COPYING" $licenses/libX11
+	cp "$sourceDir5/COPYING" $licenses/libxkbfile
+	cp "$sourceDir6/COPYING" $licenses/xkbcomp
+	# libdrm has no COPYING file: the notices of the core files built
+	# (drivers off), from their headers
+	local file
+	for file in xf86drm.c xf86drmHash.c xf86drmMode.c xf86drmRandom.c \
+			xf86drmSL.c; do
+		[ -f "$sourceDir7/$file" ] || continue
+		echo "== $file" >> $licenses/libdrm
+		# the first comment block with the permission notice
+		awk '/^\/\*/ {block = ""; inside = 1}
+			inside {block = block $0 "\n"}
+			inside && /\*\// {inside = 0
+				if (block ~ /Permission is hereby granted/) {
+					printf "%s", block; exit}}' \
+			"$sourceDir7/$file" >> $licenses/libdrm
+	done
 }
 
 # Built in the Renga build VM; see the RengaPorts PR for the status of the
