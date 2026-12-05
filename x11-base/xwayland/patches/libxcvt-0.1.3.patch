@@ -1,0 +1,12 @@
+libxcvt 0.1.3, bundled in Renga's xwayland recipe: build it as the
+default_library option says (static there), not always shared.
+
+--- a/lib/meson.build
++++ b/lib/meson.build
+@@ -1,5 +1,5 @@
+ libxcvt_sources = ['libxcvt.c']
+-libxcvt = shared_library('xcvt',
++libxcvt = library('xcvt',
+                          libxcvt_sources,
+                          include_directories : inc,
+                          version: meson.project_version(),

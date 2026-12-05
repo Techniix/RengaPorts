@@ -1,0 +1,66 @@
+Haiku (Renga) support for Xwayland 24.1.15, as found building it in the
+Renga build VM (R12):
+- os/access.c: Haiku has uname(), in <sys/utsname.h>;
+- miext/sync: the shared-memory fences (xshmfence, not on Haiku) only
+  with DRI3, which this software-only build leaves off;
+- hw/xwayland/xwayland-shm.c: Haiku's BFS has no posix_fallocate()
+  (EOPNOTSUPP), and without the fallback every window pixmap failed, so
+  no X window had a buffer: fall back to ftruncate() as libwayland's
+  cursor/os-compatibility.c (MIT) does for file systems without it.
+
+--- a/miext/sync/meson.build
++++ b/miext/sync/meson.build
+@@ -10,7 +10,9 @@
+     'misyncstr.h',
+ ]
+ 
+-if build_dri3 or build_xwayland or xshmfence_dep.found()
++# Renga: Xwayland needs the shared-memory fences only with DRI3 (or
++# glamor); without xshmfence (none on Haiku) they are left out
++if build_dri3 or xshmfence_dep.found()
+     srcs_miext_sync += 'misyncshm.c'
+ endif
+ 
+--- a/os/access.c
++++ b/os/access.c
+@@ -124,7 +124,8 @@
+ #include <sys/un.h>
+ #endif
+ 
+-#if defined(SVR4) ||  (defined(SYSV) && defined(__i386__)) || defined(__GNU__)
++#if defined(SVR4) ||  (defined(SYSV) && defined(__i386__)) || defined(__GNU__) \
++    || defined(__HAIKU__)
+ #include <sys/utsname.h>
+ #endif
+ #if defined(SYSV) &&  defined(__i386__)
+--- a/hw/xwayland/xwayland-shm.c
++++ b/hw/xwayland/xwayland-shm.c
+@@ -179,12 +179,18 @@
+     } while (ret == EINTR);
+     OsReleaseSignals();
+ 
+-    if (ret != 0) {
++    if (ret == 0)
++        return fd;
++
++    /* Renga: file systems without posix_fallocate() (BFS on Haiku) return
++     * EINVAL or EOPNOTSUPP; fall back to ftruncate(), as libwayland's
++     * cursor/os-compatibility.c does. */
++    if (ret != EINVAL && ret != EOPNOTSUPP) {
+         close(fd);
+         errno = ret;
+         return -1;
+     }
+-#else
++#endif
+     do {
+         ret = ftruncate(fd, size);
+     } while (ret == -1 && errno == EINTR);
+@@ -193,7 +199,6 @@
+         close(fd);
+         return -1;
+     }
+-#endif
+ 
+     return fd;
+ }

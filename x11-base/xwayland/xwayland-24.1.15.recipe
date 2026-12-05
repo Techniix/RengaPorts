@@ -1,0 +1,269 @@
+SUMMARY="X server for X11 programs under Renga's Wayland compositor"
+DESCRIPTION="Xwayland is X.Org's X server running as a Wayland client. Renga's \
+Wayland compositor starts it on demand, rootless, when the first X11 program \
+connects: X11 programs (Linux programs under Renguin, and X11 ports) then show \
+as Renga windows. One Xwayland per user; its socket is in the user's private \
+runtime directory (XDG_RUNTIME_DIR), it listens on nothing else (no TCP, no \
+abstract socket), and clients need its MIT-MAGIC-COOKIE (XAUTHORITY).
+This build is software only: no glamor, DRI3 or GLX (no GPU driver yet)."
+HOMEPAGE="https://gitlab.freedesktop.org/xorg/xserver"
+COPYRIGHT="1987-2024 The X.Org Foundation and others (see COPYING)"
+LICENSE="MIT"
+REVISION="100"
+# Not in HaikuPorts; revisions from 100 up as for every Renga build (README).
+SOURCE_URI="https://xorg.freedesktop.org/archive/individual/xserver/xwayland-$portVersion.tar.xz"
+CHECKSUM_SHA256="7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e"
+PATCHES="xwayland-$portVersion.patch"
+
+# Bundled, built into a private prefix in the work directory and never
+# packaged as libraries (all MIT, X.Org):
+# - xorgproto: Xwayland 24.1 needs xwaylandproto (2024.1 and later;
+#   HaikuPorts has 2022.2);
+# - libxcvt: not in HaikuPorts (static, Xwayland links it in);
+# - libX11 (real Xlib, static) and libxkbfile (static), only for xkbcomp:
+#   on Haiku lib:libX11 is xlibe's (Xlib on the Be API), which has no XKB,
+#   and HaikuPorts' real libx11 conflicts with xlibe;
+# - xkbcomp, the keymap compiler Xwayland runs for every keyboard, installed
+#   privately as $libExecDir/xwayland/xkbcomp.
+# So this package provides neither lib:libX11 nor cmd:xkbcomp, and xlibe
+# stays the system's Xlib (decided 2026-12-05).
+xorgprotoVersion="2026.1"
+SOURCE_URI_2="https://xorg.freedesktop.org/archive/individual/proto/xorgproto-$xorgprotoVersion.tar.xz"
+CHECKSUM_SHA256_2="f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290"
+SOURCE_DIR_2="xorgproto-$xorgprotoVersion"
+PATCHES_2="xorgproto-$xorgprotoVersion.patch"
+libxcvtVersion="0.1.3"
+SOURCE_URI_3="https://xorg.freedesktop.org/archive/individual/lib/libxcvt-$libxcvtVersion.tar.xz"
+CHECKSUM_SHA256_3="a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01"
+SOURCE_DIR_3="libxcvt-$libxcvtVersion"
+PATCHES_3="libxcvt-$libxcvtVersion.patch"
+libX11Version="1.8.14"
+SOURCE_URI_4="https://xorg.freedesktop.org/archive/individual/lib/libX11-$libX11Version.tar.xz"
+CHECKSUM_SHA256_4="bbc78c46217174655c2b32b138ad119f3ac15f50808b4d0b3a2677a4b1afc950"
+SOURCE_DIR_4="libX11-$libX11Version"
+libxkbfileVersion="1.2.0"
+SOURCE_URI_5="https://xorg.freedesktop.org/archive/individual/lib/libxkbfile-$libxkbfileVersion.tar.xz"
+CHECKSUM_SHA256_5="7f71884e5faf56fb0e823f3848599cf9b5a9afce51c90982baeb64f635233ebf"
+SOURCE_DIR_5="libxkbfile-$libxkbfileVersion"
+xkbcompVersion="1.5.0"
+SOURCE_URI_6="https://xorg.freedesktop.org/archive/individual/app/xkbcomp-$xkbcompVersion.tar.xz"
+CHECKSUM_SHA256_6="2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060"
+SOURCE_DIR_6="xkbcomp-$xkbcompVersion"
+# - libdrm (core only, static, no drivers; MIT): Xwayland's sources include
+#   xf86drm.h and use DRM leases even without glamor; not in HaikuPorts
+libdrmVersion="2.4.134"
+SOURCE_URI_7="https://dri.freedesktop.org/libdrm/libdrm-$libdrmVersion.tar.xz"
+CHECKSUM_SHA256_7="ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95"
+SOURCE_DIR_7="libdrm-$libdrmVersion"
+PATCHES_7="libdrm-$libdrmVersion.patch"
+
+ARCHITECTURES="x86_64"
+
+# Only the server: no lib:libX11, no cmd:xkbcomp (see above).
+PROVIDES="
+	xwayland = $portVersion
+	renga_package = 1
+	cmd:Xwayland = $portVersion
+	"
+REQUIRES="
+	haiku
+	renga_wayland
+	xkeyboard_config
+	lib:libmd
+	lib:libpixman_1
+	lib:libXfont2
+	lib:libxau
+	lib:libxcb
+	lib:libwayland_client_renga
+	"
+
+# Renga's own libwayland (renga_wayland, the socket transport the
+# compositor listens on), not HaikuPorts' wayland (an in-process
+# transport): the two must not both be in the build.
+BUILD_REQUIRES="
+	haiku_devel
+	devel:libmd
+	devel:libpixman_1
+	devel:libXfont2
+	devel:libxau
+	devel:libxdmcp
+	devel:libxcb
+	devel:xtrans
+	devel:libwayland_client_renga
+	wayland_protocols
+	"
+BUILD_PREREQUIRES="
+	cmd:autoreconf
+	cmd:bison
+	cmd:gcc
+	cmd:ld
+	cmd:make
+	cmd:meson
+	cmd:ninja
+	cmd:pkg_config
+	cmd:wayland_scanner
+	"
+
+BUILD()
+{
+	local private=$(pwd)/renga-private
+	export PKG_CONFIG_PATH="$private/lib/pkgconfig:$private/share/pkgconfig:$PKG_CONFIG_PATH"
+
+	# xorgproto (headers and .pc files only)
+	meson setup "$sourceDir2/build" "$sourceDir2" --prefix="$private" \
+		--buildtype=release --libdir=lib
+	ninja -C "$sourceDir2/build" install
+
+	# real Xlib and libxkbfile, static, for xkbcomp only
+	# (the flags HaikuPorts' libx11 recipe builds with)
+	(cd "$sourceDir4" && CPPFLAGS="-D_BSD_SOURCE" LDFLAGS="-lnetwork" \
+		./configure --prefix="$private" --libdir="$private/lib" \
+		--disable-shared --enable-static --with-pic --disable-specs \
+		--enable-unix-transport --disable-tcp-transport --disable-ipv6 \
+		--disable-local-transport --without-xmlto --without-fop \
+		&& make $jobArgs && make install)
+	meson setup "$sourceDir5/build" "$sourceDir5" --prefix="$private" \
+		--buildtype=release --libdir=lib \
+		-Dpkg_config_path="$private/share/pkgconfig:$private/lib/pkgconfig" -Ddefault_library=static
+	ninja -C "$sourceDir5/build" install
+
+	# xkbcomp, statically linked against them
+	meson setup "$sourceDir6/build" "$sourceDir6" --prefix="$private" \
+		--buildtype=release --libdir=lib \
+		-Dpkg_config_path="$private/share/pkgconfig:$private/lib/pkgconfig" -Dprefer_static=true
+	ninja -C "$sourceDir6/build" install
+
+	# libxcvt, static
+	meson setup "$sourceDir3/build" "$sourceDir3" --prefix="$private" \
+		--buildtype=release --libdir=lib -Ddefault_library=static
+	ninja -C "$sourceDir3/build" install
+
+	# libdrm, core only
+	meson setup "$sourceDir7/build" "$sourceDir7" --prefix="$private" \
+		--buildtype=release --libdir=lib -Ddefault_library=static \
+		-Damdgpu=disabled -Dcairo-tests=disabled -Detnaviv=disabled \
+		-Dexynos=disabled -Dfreedreno=disabled -Dfreedreno-kgsl=false \
+		-Dinstall-test-programs=false -Dintel=disabled -Dman-pages=disabled \
+		-Dnouveau=disabled -Domap=disabled -Dradeon=disabled \
+		-Dtegra=disabled -Dtests=false -Dudev=false -Dvalgrind=disabled \
+		-Dvmwgfx=disabled
+	ninja -C "$sourceDir7/build" install
+
+	# wayland-scanner's pkg-config file, which Xwayland asks for only to
+	# find the program: HaikuPorts' ships in wayland_devel, whose
+	# libraries must not be in this build (renga_wayland's are), so a
+	# private one names the installed scanner
+	mkdir -p "$private/share/pkgconfig"
+	cat > "$private/share/pkgconfig/wayland-scanner.pc" <<-SCANNER
+		wayland_scanner=$(command -v wayland-scanner)
+		Name: Wayland Scanner
+		Description: Wayland scanner
+		Version: $(wayland-scanner --version 2>&1 | sed 's/^wayland-scanner //')
+	SCANNER
+
+	# Xwayland; xorgproto also as the subproject its meson.build falls
+	# back to (libxcvt is in the private prefix: as a subproject it would
+	# install itself into the system)
+	mkdir -p subprojects
+	ln -sfn "$sourceDir2" subprojects/xorgproto
+	# Software only, and nothing that listens beyond the socket the
+	# compositor passes (-listenfd): no TCP, no abstract ("local") socket.
+	# MIT-SHM on: Renga has SysV shared memory (relay m5-api-survey), and
+	# X11 programs draw much faster with it. If the build or a test fails
+	# on it, set -Dmitshm=false and say why here. No systemd, SELinux,
+	# libdecor or libei.
+	# (HaikuPorter's meson does not take PKG_CONFIG_PATH from here: the
+	# private prefix first, so its xorgproto 2026.1 wins over HaikuPorts'
+	# 2022.2, which lacks presentproto 1.4 and xwaylandproto; and
+	# renga_wayland's wayland-client.pc under its usual name, which it
+	# keeps in /boot/system/data/renga_wayland/pkgconfig: PORTING.md;
+	# $dataDir is this package's own directory here)
+	# (the directories given one by one, as Renga's mesa recipe does)
+	meson setup build \
+		--buildtype=release \
+		--prefix=$prefix --bindir=$binDir --libdir=$libDir \
+		--libexecdir=$libExecDir --datadir=$dataDir \
+		--includedir=$includeDir --mandir=$manDir \
+		--sysconfdir=$settingsDir \
+		-Dpkg_config_path="$private/share/pkgconfig:$private/lib/pkgconfig:/boot/system/data/renga_wayland/pkgconfig" \
+		-Dglamor=false \
+		-Ddrm=false \
+		-Ddri3=false \
+		-Dglx=false \
+		-Dxvfb=false \
+		-Dsecure-rpc=false \
+		-Dxdmcp=false \
+		-Dlisten_tcp=false \
+		-Dlisten_local=false \
+		-Dlisten_unix=false \
+		-Dmitshm=true \
+		-Dinput_thread=false \
+		-Dsystemd_notify=false \
+		-Dxselinux=false \
+		-Dlibdecor=false \
+		-Dxwayland_ei=false \
+		-Dsha1=libmd \
+		-Dxkb_dir=/boot/system/data/X11/xkb \
+		-Dxkb_bin_dir=$libExecDir/xwayland \
+		-Ddocs=false \
+		-Ddevel-docs=false \
+		-Dvendor_name="Renga" \
+		-Dvendor_name_short="Renga" \
+		-Dc_args="-Wno-error=array-bounds" \
+		-Dc_link_args="-lnetwork"
+	# (Xtrans's Xtranssock.c trips the server's -Werror=array-bounds with
+	# this GCC: a sockaddr cast, harmless; the socket calls are in Haiku's
+	# libnetwork)
+	ninja -C build $jobArgs
+	# xkb_dir: xkeyboard_config's keymaps, in the system's data directory
+	# (\$dataDir would be this package's own); compiled keymaps go to
+	# XDG_RUNTIME_DIR, the user's private directory, since the package
+	# directory is read-only (xkb/ddxLoad.c OutputDirectory())
+}
+
+INSTALL()
+{
+	ninja -C build install
+
+	# the private xkbcomp, where Xwayland runs it
+	mkdir -p $libExecDir/xwayland
+	cp renga-private/bin/xkbcomp $libExecDir/xwayland/xkbcomp
+
+	# only the server: no headers, pkg-config files or bundled libraries,
+	# no xorgproto documents (from the subproject), and no desktop entry
+	# (Xwayland is started by the compositor, never from a menu)
+	rm -rf $includeDir $libDir/pkgconfig $dataDir/pkgconfig \
+		$dataDir/doc/xorgproto $dataDir/applications
+
+	# the licence texts of the libraries built into Xwayland and xkbcomp
+	# (MIT/X11 terms: the notices go with binary copies)
+	local licenses=$dataDir/licenses/xwayland
+	mkdir -p $licenses/xorgproto
+	cp COPYING $licenses/xorg-server
+	cp "$sourceDir2"/COPYING-* $licenses/xorgproto/
+	cp "$sourceDir3/COPYING" $licenses/libxcvt
+	cp "$sourceDir4/COPYING" $licenses/libX11
+	cp "$sourceDir5/COPYING" $licenses/libxkbfile
+	cp "$sourceDir6/COPYING" $licenses/xkbcomp
+	# libdrm has no COPYING file: the notices of the core files built
+	# (drivers off), from their headers
+	local file
+	for file in xf86drm.c xf86drmHash.c xf86drmMode.c xf86drmRandom.c \
+			xf86drmSL.c; do
+		[ -f "$sourceDir7/$file" ] || continue
+		echo "== $file" >> $licenses/libdrm
+		# the first comment block with the permission notice
+		awk '/^\/\*/ {block = ""; inside = 1}
+			inside {block = block $0 "\n"}
+			inside && /\*\// {inside = 0
+				if (block ~ /Permission is hereby granted/) {
+					printf "%s", block; exit}}' \
+			"$sourceDir7/$file" >> $licenses/libdrm
+	done
+}
+
+# Built in the Renga build VM; see the RengaPorts PR for the status of the
+# X server's OS layer on Haiku. The DISPLAY form the compositor uses, a
+# socket path (DISPLAY=<runtime dir>/X<n>), is accepted by libxcb 1.17.0
+# (_xcb_parse_display_path_to_socket()), the version in HaikuPorts, Alpine
+# 3.24 and Debian 13.

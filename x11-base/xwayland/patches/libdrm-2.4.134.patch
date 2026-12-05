@@ -1,0 +1,19 @@
+Haiku (Renga) support for libdrm 2.4.134, bundled (core only, static) in
+Renga's xwayland recipe: major(), minor() and makedev().
+
+--- a/xf86drm.c
++++ b/xf86drm.c
+@@ -58,6 +58,13 @@
+ #ifdef MAJOR_IN_SYSMACROS
+ #include <sys/sysmacros.h>
+ #endif
++#if defined(__HAIKU__) && !defined(major)
++/* Renga: Haiku has no major()/minor()/makedev(); libdrm opens no DRM
++ * device here (Xwayland's software-only build), so the Linux layout will do */
++#define major(dev) ((unsigned int)(((dev) >> 8) & 0xfff))
++#define minor(dev) ((unsigned int)((dev) & 0xff))
++#define makedev(maj, min) ((dev_t)((((maj) & 0xfff) << 8) | ((min) & 0xff)))
++#endif
+ #if HAVE_SYS_SYSCTL_H
+ #include <sys/sysctl.h>
+ #endif
