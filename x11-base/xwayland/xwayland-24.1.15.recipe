@@ -84,7 +84,9 @@ BUILD()
 {
 	# Software only, and nothing that listens beyond the socket the
 	# compositor passes (-listenfd): no TCP, no abstract ("local") socket.
-	# No SysV shared memory (MIT-SHM) on Haiku; no systemd, SELinux,
+	# MIT-SHM on: Renga has SysV shared memory (relay m5-api-survey), and
+	# X11 programs draw much faster with it. If the build or a test fails
+	# on it, set -Dmitshm=false and say why here. No systemd, SELinux,
 	# libdecor or libei.
 	meson setup build $mesonDirArgs \
 		--buildtype=release \
@@ -98,7 +100,7 @@ BUILD()
 		-Dlisten_tcp=false \
 		-Dlisten_local=false \
 		-Dlisten_unix=true \
-		-Dmitshm=false \
+		-Dmitshm=true \
 		-Dinput_thread=false \
 		-Dsystemd_notify=false \
 		-Dxselinux=false \
