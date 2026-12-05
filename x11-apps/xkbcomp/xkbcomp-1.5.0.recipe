@@ -1,0 +1,52 @@
+SUMMARY="XKB keymap compiler"
+DESCRIPTION="xkbcomp compiles XKB keyboard descriptions into the form an X \
+server loads. Xwayland runs it for the keymap of every X11 program's \
+keyboard, so Renga's Xwayland package needs it."
+HOMEPAGE="https://gitlab.freedesktop.org/xorg/app/xkbcomp"
+COPYRIGHT="1994-2025 The X.Org Foundation and others (see COPYING)"
+LICENSE="MIT"
+REVISION="100"
+# Not in HaikuPorts; revisions from 100 up as for every Renga build (README).
+SOURCE_URI="https://xorg.freedesktop.org/archive/individual/app/xkbcomp-$portVersion.tar.xz"
+CHECKSUM_SHA256="2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060"
+
+ARCHITECTURES="x86_64"
+
+PROVIDES="
+	xkbcomp = $portVersion
+	renga_package = 1
+	cmd:xkbcomp = $portVersion
+	"
+REQUIRES="
+	haiku
+	lib:libX11
+	lib:libxkbfile
+	"
+
+BUILD_REQUIRES="
+	haiku_devel
+	devel:libX11
+	devel:libxkbfile
+	"
+BUILD_PREREQUIRES="
+	cmd:bison
+	cmd:gcc
+	cmd:ld
+	cmd:meson
+	cmd:ninja
+	cmd:pkg_config
+	"
+
+BUILD()
+{
+	meson setup build $mesonDirArgs --buildtype=release
+	ninja -C build $jobArgs
+}
+
+INSTALL()
+{
+	ninja -C build install
+	rm -rf $libDir/pkgconfig $dataDir/pkgconfig
+}
+
+# Not built yet: HaikuPorter runs on Renga (the build VM).

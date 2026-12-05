@@ -1,0 +1,132 @@
+SUMMARY="X server for X11 programs under Renga's Wayland compositor"
+DESCRIPTION="Xwayland is X.Org's X server running as a Wayland client. Renga's \
+Wayland compositor starts it on demand, rootless, when the first X11 program \
+connects: X11 programs (Linux programs under Renguin, and X11 ports) then show \
+as Renga windows. One Xwayland per user; its socket is in the user's private \
+runtime directory (XDG_RUNTIME_DIR), it listens on nothing else (no TCP, no \
+abstract socket), and clients need its MIT-MAGIC-COOKIE (XAUTHORITY).
+This build is software only: no glamor, DRI3 or GLX (no GPU driver yet)."
+HOMEPAGE="https://gitlab.freedesktop.org/xorg/xserver"
+COPYRIGHT="1987-2024 The X.Org Foundation and others (see COPYING)"
+LICENSE="MIT"
+REVISION="100"
+# Not in HaikuPorts; revisions from 100 up as for every Renga build (README).
+SOURCE_URI="https://xorg.freedesktop.org/archive/individual/xserver/xwayland-$portVersion.tar.xz"
+CHECKSUM_SHA256="7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e"
+# Xwayland 24.1 needs xwaylandproto (xorgproto 2024.1 and later; HaikuPorts
+# has 2022.2) and libxcvt (not in HaikuPorts): both are built as meson
+# subprojects, the fallbacks Xwayland's meson.build names, so neither is a
+# package of its own.
+xorgprotoVersion="2026.1"
+SOURCE_URI_2="https://xorg.freedesktop.org/archive/individual/proto/xorgproto-$xorgprotoVersion.tar.xz"
+CHECKSUM_SHA256_2="f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290"
+SOURCE_DIR_2="xorgproto-$xorgprotoVersion"
+libxcvtVersion="0.1.3"
+SOURCE_URI_3="https://xorg.freedesktop.org/archive/individual/lib/libxcvt-$libxcvtVersion.tar.xz"
+CHECKSUM_SHA256_3="a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01"
+SOURCE_DIR_3="libxcvt-$libxcvtVersion"
+
+ARCHITECTURES="x86_64"
+
+PROVIDES="
+	xwayland = $portVersion
+	renga_package = 1
+	cmd:Xwayland = $portVersion
+	"
+REQUIRES="
+	haiku
+	renga_wayland
+	cmd:xkbcomp
+	xkeyboard_config
+	lib:libmd
+	lib:libpixman_1
+	lib:libXfont2
+	lib:libxau
+	lib:libxkbfile
+	lib:libwayland_client_renga
+	"
+
+# Renga's own libwayland (renga_wayland, the socket transport the
+# compositor listens on), not HaikuPorts' wayland (an in-process
+# transport): the two must not both be in the build.
+BUILD_REQUIRES="
+	haiku_devel
+	devel:libmd
+	devel:libpixman_1
+	devel:libXfont2
+	devel:libxau
+	devel:libxkbfile
+	devel:libxcb
+	devel:libX11
+	devel:xtrans
+	devel:libwayland_client_renga
+	wayland_protocols
+	"
+BUILD_PREREQUIRES="
+	cmd:gcc
+	cmd:ld
+	cmd:meson
+	cmd:ninja
+	cmd:pkg_config
+	cmd:wayland_scanner
+	cmd:xkbcomp
+	"
+
+PATCH()
+{
+	# the subprojects Xwayland's meson.build falls back to
+	mkdir -p subprojects
+	ln -sfn "$sourceDir2" subprojects/xorgproto
+	ln -sfn "$sourceDir3" subprojects/libxcvt
+}
+
+BUILD()
+{
+	# Software only, and nothing that listens beyond the socket the
+	# compositor passes (-listenfd): no TCP, no abstract ("local") socket.
+	# No SysV shared memory (MIT-SHM) on Haiku; no systemd, SELinux,
+	# libdecor or libei.
+	meson setup build $mesonDirArgs \
+		--buildtype=release \
+		-Dglamor=false \
+		-Ddrm=false \
+		-Ddri3=false \
+		-Dglx=false \
+		-Dxvfb=false \
+		-Dsecure-rpc=false \
+		-Dxdmcp=false \
+		-Dlisten_tcp=false \
+		-Dlisten_local=false \
+		-Dlisten_unix=true \
+		-Dmitshm=false \
+		-Dinput_thread=false \
+		-Dsystemd_notify=false \
+		-Dxselinux=false \
+		-Dlibdecor=false \
+		-Dxwayland_ei=false \
+		-Dsha1=libmd \
+		-Dxkb_dir=$dataDir/X11/xkb \
+		-Dxkb_bin_dir=$binDir \
+		-Ddocs=false \
+		-Ddevel-docs=false \
+		-Dvendor_name="Renga" \
+		-Dvendor_name_short="Renga"
+	ninja -C build $jobArgs
+}
+
+INSTALL()
+{
+	ninja -C build install
+
+	# only the server: the subprojects' headers and pkg-config files, and
+	# the xwayland.pc meant for compositors that look Xwayland up, are not
+	# needed on Renga (the compositor starts $binDir/Xwayland)
+	rm -rf $includeDir $libDir/pkgconfig $dataDir/pkgconfig
+}
+
+# Not built yet: HaikuPorter runs on Renga (the build VM). Expect patches:
+# no X server has been built for Haiku before, and its OS layer (os/,
+# connection handling, signals) has not seen Haiku. The DISPLAY form the
+# compositor will use, a socket path (DISPLAY=<runtime dir>/X<n>), is
+# accepted by libxcb 1.17.0 (_xcb_parse_display_path_to_socket()), the
+# version in HaikuPorts, Alpine 3.24 and Debian 13.
