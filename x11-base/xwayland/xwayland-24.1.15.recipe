@@ -203,7 +203,7 @@ BUILD()
 		-Dlibdecor=false \
 		-Dxwayland_ei=false \
 		-Dsha1=libmd \
-		-Dxkb_dir=$dataDir/X11/xkb \
+		-Dxkb_dir=/boot/system/data/X11/xkb \
 		-Dxkb_bin_dir=$libExecDir/xwayland \
 		-Ddocs=false \
 		-Ddevel-docs=false \
@@ -215,6 +215,10 @@ BUILD()
 	# this GCC: a sockaddr cast, harmless; the socket calls are in Haiku's
 	# libnetwork)
 	ninja -C build $jobArgs
+	# xkb_dir: xkeyboard_config's keymaps, in the system's data directory
+	# (\$dataDir would be this package's own); compiled keymaps go to
+	# XDG_RUNTIME_DIR, the user's private directory, since the package
+	# directory is read-only (xkb/ddxLoad.c OutputDirectory())
 }
 
 INSTALL()
