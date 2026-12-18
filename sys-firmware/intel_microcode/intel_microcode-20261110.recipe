@@ -1,0 +1,78 @@
+SUMMARY="Processor microcode updates for Intel CPUs"
+DESCRIPTION="Intel's microcode updates for its processors (the \
+intel-ucode files of Intel's Linux Processor Microcode Data Files), as \
+published by Intel. They fix processor errata and security issues on \
+machines whose firmware has not been updated.
+Renga's boot loader reads the file for the running processor from \
+system/non-packaged/data/firmware/intel-ucode; this package's install \
+script copies its files there, and its uninstall script removes them \
+again. The kernel applies a file at the next boot only if its header, \
+checksum and processor signature match, and never under a hypervisor.
+The update is lost at power off and applied again at every boot; nothing \
+is written to the processor or the firmware for good. Files copied there \
+by hand are kept."
+HOMEPAGE="https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files"
+COPYRIGHT="2018-2021 Intel Corporation
+	2026 Renga contributors (install scripts)"
+# Binary redistribution without modification, the notice reproduced,
+# no reverse engineering (licenses/Intel microcode, Intel's own text). Not
+# a free software licence: the package is separate and optional (relay
+# M-22 a), never part of an image or of the system package.
+LICENSE="Intel microcode
+	MIT"
+REVISION="1"
+SOURCE_URI="https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files/archive/refs/tags/microcode-$portVersion.tar.gz"
+CHECKSUM_SHA256="989a5cd345808babee491da69ed80ae5741697bc87743a71d0ba611f3fd6afa5"
+SOURCE_FILENAME="intel-microcode-$portVersion.tar.gz"
+SOURCE_DIR="Intel-Linux-Processor-Microcode-Data-Files-microcode-$portVersion"
+
+ARCHITECTURES="any"
+DISABLE_SOURCE_PACKAGE="yes"
+
+POST_INSTALL_SCRIPTS="$relativePostInstallDir/intel_microcode-post-install.sh"
+PRE_UNINSTALL_SCRIPTS="boot/pre-uninstall/intel_microcode-pre-uninstall.sh"
+
+PROVIDES="
+	intel_microcode = $portVersion
+	renga_package = 1
+	"
+REQUIRES="
+	haiku
+	"
+
+BUILD_REQUIRES=""
+BUILD_PREREQUIRES=""
+
+BUILD()
+{
+	true
+}
+
+INSTALL()
+{
+	# intel-ucode only: intel-ucode-with-caveats (BDX-ML) needs late-loading
+	# kernel changes, Intel's README says
+	mkdir -p $dataDir/firmware/intel-ucode
+	cp intel-ucode/* $dataDir/firmware/intel-ucode/
+	chmod 444 $dataDir/firmware/intel-ucode/*
+
+	mkdir -p $postInstallDir $prefix/boot/pre-uninstall
+	cp $portDir/additional-files/intel_microcode-post-install.sh \
+		$postInstallDir/
+	cp $portDir/additional-files/intel_microcode-pre-uninstall.sh \
+		$prefix/boot/pre-uninstall/
+	chmod 755 $postInstallDir/intel_microcode-post-install.sh \
+		$prefix/boot/pre-uninstall/intel_microcode-pre-uninstall.sh
+}
+
+TEST()
+{
+	# every file is named family-model-stepping, as the boot loader looks
+	# for it (boot/arch/x86/arch_cpu.cpp, ucode_load)
+	for file in intel-ucode/*; do
+		case "${file##*/}" in
+			[0-9a-f][0-9a-f]-[0-9a-f][0-9a-f]-[0-9a-f][0-9a-f]) ;;
+			*) echo "unexpected name: $file"; return 1 ;;
+		esac
+	done
+}
